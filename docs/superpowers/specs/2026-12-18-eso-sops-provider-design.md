@@ -193,4 +193,7 @@ ESO `remoteRef.key` = `namespace/templateName`, matching `SopsSecret.metadata.na
 - **Bearer clients:** entries in an operator `Secret` (or CR-referenced Secret): `clientID` + **hash** of token; `AccessPolicy` subjects reference `clientID`. Audit logs `clientID` / SA name, never the raw token.
 - **AccessPolicy TokenReview subjects (B1):** ServiceAccount only — `system:serviceaccount:<ns>:<name>`, plus optional “all SAs in namespace” selector. No groups / arbitrary usernames in v0.1.
 - **Duplicate address across sources (B2):** conflict — do **not** serve that `namespace/templateName`; status/Events on both repos; API returns an error (not a silent pick) until the conflict is resolved.
-- **Repo CR deleted/disabled (B3):** behaviour is **configurable** on the repo CR (and/or operator-wide default), e.g. `immediate404` | `drainAfter` (TTL) | `retainLastGood`. **Default: `immediate404`** (drop from snapshot → subsequent reads 404 so ESO deletes Secrets). Operator docs must warn that `retainLastGood` can leave zombie Secrets.
+- **Repo CR deleted/disabled (B3):** configurable via `spec.removalPolicy` (operator-wide default allowed):
+  - **`StopServing`** (default) — drop addresses from the snapshot immediately; subsequent reads return 404 so ESO deletes Secrets.
+  - **`StopServingAfter`** — keep last-good until `spec.removalGracePeriod` elapses, then behave as `StopServing`.
+  - **`Retain`** — keep serving last-good until an admin clears it; docs must warn this can leave zombie Secrets.
