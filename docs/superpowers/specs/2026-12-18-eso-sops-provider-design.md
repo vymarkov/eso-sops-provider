@@ -1,6 +1,6 @@
 # eso-sops-provider — Design
 
-**Status:** Draft — awaiting owner approval  
+**Status:** Approved (owner, 2026-12-18)  
 **Date:** 2026-12-18  
 **Repo:** https://github.com/vymarkov/eso-sops-provider  
 **License:** Apache-2.0  
