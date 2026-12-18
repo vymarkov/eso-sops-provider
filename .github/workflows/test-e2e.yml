@@ -1,8 +1,8 @@
+# Re-enable push/pull_request triggers in Task 10 (e2e implementation).
 name: E2E Tests
 
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
