@@ -1,0 +1,12 @@
+bin/
+dist/
+*.exe
+*.test
+coverage.out
+.idea/
+.vscode/
+*.swp
+.env
+*.key
+keys.txt
+age.key
