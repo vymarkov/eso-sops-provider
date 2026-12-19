@@ -38,7 +38,11 @@ spec:
           args:
             - --health-probe-bind-address=:8081
             - --secrets-addr=:{{ .Values.secretsService.port }}
+            {{- if .Values.webhook.enabled }}
             - --git-webhook-addr=:{{ .Values.webhookService.port }}
+            {{- else }}
+            - --git-webhook-addr=off
+            {{- end }}
             {{- if .Values.leaderElection.enabled }}
             - --leader-elect
             {{- end }}
@@ -64,9 +68,11 @@ spec:
             - name: secrets
               containerPort: {{ .Values.secretsService.port }}
               protocol: TCP
+            {{- if .Values.webhook.enabled }}
             - name: webhook
               containerPort: {{ .Values.webhookService.port }}
               protocol: TCP
+            {{- end }}
             - name: health
               containerPort: 8081
               protocol: TCP

@@ -60,9 +60,13 @@ vet: ## Run go vet against code.
 	go vet ./...
 
 .PHONY: test
-test: setup-envtest ## Run tests (controller tests run against envtest assets and fail if they are missing).
+test: setup-envtest test-chart ## Run tests (controller tests run against envtest assets and fail if they are missing).
 	KUBEBUILDER_ASSETS="$$("$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
 		REQUIRE_ENVTEST=1 go test ./... -race
+
+.PHONY: test-chart
+test-chart: ## Render the Helm chart and assert Git webhook enable/disable behavior.
+	hack/chart-test.sh
 
 # Real-provider e2e on k3d (ESO + fixture Git + Secret materialization + cross-deny).
 # Env: ESO_VERSION (default 2.15.0), K3S_IMAGE, CLUSTER, E2E_KEEP=1. See docs/devpod-e2e.md.

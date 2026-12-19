@@ -37,10 +37,16 @@ resources:
     cpu: 50m
     memory: 128Mi
 
-# Operator listens on these container ports; Services expose them cluster-internally.
+# Operator listens on the secrets API container port; the Service exposes it cluster-internally.
 secretsService:
   name: secrets
   port: 8443
+
+# Plain-HTTP Git host webhook listener and Service. Off by default so no
+# listener, Service, or port 8080 is created when Git webhooks are unused.
+# Enable to restore the previous always-on behavior (listener + Service on webhookService.port).
+webhook:
+  enabled: false
 
 webhookService:
   name: webhook
@@ -67,14 +73,16 @@ leaderElection:
 rbac:
   create: true
 
-# Example NetworkPolicy: restrict ingress to the secrets API while allowing Git webhook exposure separately.
+# Example NetworkPolicy: restrict ingress to the secrets API. Git webhook
+# ingress is opened only when webhook.enabled is true.
 networkPolicy:
   enabled: false
   # Allow secrets API ingress only from namespaces with this label (e.g. external-secrets).
   secretsFromNamespaceLabel:
     key: eso-sops-provider.eso-access
     value: allowed
-  # Allow git webhook ingress from any namespace (tighten in production, e.g. ingress-nginx only).
+  # Allow git webhook ingress from any namespace when webhook.enabled is true
+  # (tighten in production, e.g. ingress-nginx only).
   allowWebhookFromAnyNamespace: true
 
 nodeSelector: {}

@@ -1,7 +1,8 @@
 # Deploying eso-sops-provider
 
 Install the Helm chart after creating the secrets API TLS material and (for production)
-configuring network isolation between the ESO secrets listener and the Git webhook listener.
+configuring network isolation for the ESO secrets listener. Enable the Git webhook
+listener only when a Git host will push to it.
 
 ## Published artifacts (GHCR)
 
@@ -68,8 +69,9 @@ helm upgrade --install eso-sops-provider ./charts/eso-sops-provider \
   --set image.tag=v0.1.0
 ```
 
-Defaults: one replica, TLS secrets API on port 8443, plain HTTP Git webhooks on port 8080,
-`forceSync` enabled.
+Defaults: one replica, TLS secrets API on port 8443, Git webhook listener **off**
+(`webhook.enabled: false`), `forceSync` enabled. Repositories poll Git until you
+enable webhooks.
 
 ### Secrets API TLS
 
@@ -91,16 +93,29 @@ webhook `caBundle` / skip-verify only in development).
 
 For local dev only, set `httpPlain: true` — tokens and secret values traverse the network in clear text.
 
-### Two Services, two exposure models
+### Secrets Service and optional Git webhook Service
 
 | Service | Port | Purpose |
 | --- | --- | --- |
 | `<release>-secrets` | 8443 (TLS) | ESO webhook provider — **cluster-internal only** |
-| `<release>-webhook` | 8080 (HTTP) | Git host push webhooks — may use Ingress / LoadBalancer |
+| `<release>-webhook` | 8080 (HTTP) | Git host push webhooks — created only when `webhook.enabled: true` |
 
-Never expose the **secrets** Service on the public internet. Git providers need reachability
-only to the **webhook** Service (or an Ingress that targets it). The chart uses `ClusterIP`
-for both; choose Ingress, Gateway API, or `LoadBalancer` for webhooks separately.
+Never expose the **secrets** Service on the public internet. With the default
+`webhook.enabled: false`, the chart does not start the Git webhook listener, does not
+expose container port 8080, and does not create the webhook Service.
+
+To accept Git host push webhooks:
+
+```bash
+helm upgrade --install eso-sops-provider ./charts/eso-sops-provider \
+  --namespace eso-sops-provider-system --create-namespace \
+  --set image.tag=v0.1.0 \
+  --set webhook.enabled=true
+```
+
+Git providers then need reachability to the **webhook** Service (or an Ingress that
+targets it). The chart uses `ClusterIP`; choose Ingress, Gateway API, or `LoadBalancer`
+for webhooks separately.
 
 Example webhook URL path: `http://<webhook-host>/hooks/<pathID>` (see `WebhookSpec.pathID` on repository CRs).
 
@@ -182,13 +197,14 @@ networkPolicy:
 
 Label namespaces that run ESO (or other secrets API clients) with
 `eso-sops-provider.eso-access: allowed` (configurable via `networkPolicy.secretsFromNamespaceLabel`).
-Tighten webhook ingress (`allowWebhookFromAnyNamespace: false`) and add explicit rules for your
-Ingress controller namespace in a forked template if needed.
+With `webhook.enabled: true`, tighten webhook ingress (`allowWebhookFromAnyNamespace: false`)
+and add explicit rules for your Ingress controller namespace in a forked template if needed.
+When the Git webhook is disabled, the NetworkPolicy does not open port 8080.
 
 Recommended baseline:
 
 - **Deny** ingress to the secrets port from the world; allow only labeled ESO/workload namespaces.
-- **Allow** webhook port only from your Git webhook ingress path.
+- **Allow** webhook port only from your Git webhook ingress path, and only when `webhook.enabled` is true.
 - **Allow** egress to `443` (Git + Kubernetes API) and DNS.
 
 See `charts/eso-sops-provider/templates/networkpolicy.yaml`.
@@ -208,7 +224,7 @@ Create the referenced `Secret` objects before applying repository CRs.
 | Flag | Helm value |
 | --- | --- |
 | `--secrets-addr` | `secretsService.port` |
-| `--git-webhook-addr` | `webhookService.port` |
+| `--git-webhook-addr` | `webhookService.port` when `webhook.enabled`; otherwise `off` |
 | `--secrets-cert-dir` | TLS volume when `httpPlain: false` |
 | `--http-plain` | `httpPlain` |
 | `--force-sync` | `forceSync` |
