@@ -1,0 +1,203 @@
+// Copyright 2026.
+
+package githook
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const (
+	testPathID = "repo-abc"
+	testSecret = "webhook-secret"
+)
+
+func testHandler(t *testing.T, debounce time.Duration) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	lookup := func(pathID string) (Route, bool) {
+		if pathID != testPathID {
+			return Route{}, false
+		}
+		return Route{
+			Secret: []byte(testSecret),
+			OnValid: func(id string) {
+				calls.Add(1)
+			},
+		}, true
+	}
+	h := NewHandler(HandlerConfig{
+		Lookup:   lookup,
+		Debounce: debounce,
+	})
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv, &calls
+}
+
+func postHook(t *testing.T, srv *httptest.Server, pathID string, body []byte, setHdr func(*http.Request)) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/hooks/"+pathID, bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	if setHdr != nil {
+		setHdr(req)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	return resp
+}
+
+func hub256Sig(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func giteaHexSig(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func standardWebhookSig(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(body)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func TestHandler_validHub256_triggersRefreshOnceOnBurst(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := []byte(`{"zen":"test"}`)
+
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
+				r.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
+			})
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("status %d want 200", resp.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if calls.Load() == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("OnValid called %d times, want 1", calls.Load())
+}
+
+func TestHandler_invalidSignature_noCallback(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := []byte(`{}`)
+
+	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
+		r.Header.Set("X-Hub-Signature-256", hub256Sig("wrong-secret", body))
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status %d want 401", resp.StatusCode)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("OnValid called %d times, want 0", calls.Load())
+	}
+}
+
+func TestHandler_missingSignature_noCallback(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	resp := postHook(t, srv, testPathID, []byte("{}"), nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status %d want 401", resp.StatusCode)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("OnValid called %d times, want 0", calls.Load())
+	}
+}
+
+func TestHandler_unknownPathID_404(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := []byte("{}")
+	resp := postHook(t, srv, "missing-id", body, func(r *http.Request) {
+		r.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d want 404", resp.StatusCode)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("OnValid should not run")
+	}
+}
+
+func TestHandler_giteaSignature(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := []byte(`{"ref":"refs/heads/main"}`)
+	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
+		r.Header.Set("X-Gitea-Signature", giteaHexSig(testSecret, body))
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d want 200", resp.StatusCode)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 1 {
+		t.Fatalf("calls %d want 1", calls.Load())
+	}
+}
+
+func TestHandler_gitlabToken(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := []byte(`{}`)
+	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
+		r.Header.Set("X-Gitlab-Token", testSecret)
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d want 200", resp.StatusCode)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 1 {
+		t.Fatalf("calls %d want 1", calls.Load())
+	}
+}
+
+func TestHandler_standardWebhooks(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := []byte(`{"event":"push"}`)
+	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
+		r.Header.Set("Webhook-Signature", standardWebhookSig(testSecret, body))
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d want 200", resp.StatusCode)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 1 {
+		t.Fatalf("calls %d want 1", calls.Load())
+	}
+}
