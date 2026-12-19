@@ -76,11 +76,19 @@ signs:
       - -ec
       - |
         if [ -n "${GITHUB_ACTIONS:-}" ]; then
-          exec cosign sign-blob \
+          log="$(dirname "${signature}")/sign-blob.log"
+          cosign sign-blob \
             --output-certificate="${certificate}" \
             --output-signature="${signature}" \
             "${artifact}" \
-            --yes
+            --yes >"${log}" 2>&1 || { cat "${log}" >&2; exit 1; }
+          # GitHub rejects empty uploads (400 Bad Content-Length); fail here with cosign's output.
+          if [ ! -s "${signature}" ] || [ ! -s "${certificate}" ]; then
+            echo "cosign wrote an empty signature or certificate:" >&2
+            cat "${log}" >&2
+            exit 1
+          fi
+          exit 0
         fi
         echo "skipping cosign outside GitHub Actions (snapshot/local dry-run)" >&2
         : >"${certificate}"
