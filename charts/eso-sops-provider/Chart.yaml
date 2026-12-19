@@ -1,0 +1,6 @@
+apiVersion: v2
+name: eso-sops-provider
+description: ESO webhook provider that serves SOPS-decrypted SopsSecret templates from Git
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

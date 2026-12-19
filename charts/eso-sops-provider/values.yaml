@@ -1,0 +1,82 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/vymarkov/eso-sops-provider
+  pullPolicy: IfNotPresent
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 50m
+    memory: 128Mi
+
+# Operator listens on these container ports; Services expose them cluster-internally.
+secretsService:
+  name: secrets
+  port: 8443
+
+webhookService:
+  name: webhook
+  port: 8080
+
+# TLS for the ESO secrets API (--secrets-cert-dir). Required when httpPlain is false.
+tls:
+  secretName: eso-sops-provider-secrets-api-tls
+
+# Development only: serve secrets API over plain HTTP (--http-plain).
+httpPlain: false
+
+# Annotate ExternalSecrets when remoteRef keys change (--force-sync).
+forceSync: true
+
+# Namespace holding Secrets referenced by ClusterGitRepository (--secrets-namespace).
+# Defaults to the release namespace when empty.
+secretsNamespace: ""
+
+# Enable controller-manager leader election when running more than one replica.
+leaderElection:
+  enabled: false
+
+rbac:
+  create: true
+
+# Example NetworkPolicy: restrict ingress to the secrets API while allowing Git webhook exposure separately.
+networkPolicy:
+  enabled: false
+  # Allow secrets API ingress only from namespaces with this label (e.g. external-secrets).
+  secretsFromNamespaceLabel:
+    key: eso-sops-provider.eso-access
+    value: allowed
+  # Allow git webhook ingress from any namespace (tighten in production, e.g. ingress-nginx only).
+  allowWebhookFromAnyNamespace: true
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

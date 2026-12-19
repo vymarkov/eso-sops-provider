@@ -1,0 +1,27 @@
+# Cluster-scoped Git source. Create the referenced Secrets in the namespace
+# configured via --secrets-namespace (Helm: release namespace by default).
+---
+apiVersion: eso-sops-provider.vymarkov.github.io/v1alpha1
+kind: ClusterGitRepository
+metadata:
+  name: platform-secrets
+spec:
+  url: https://github.com/example/org-secrets.git
+  branch: main
+  path: clusters/prod
+  # HTTPS personal access token for Git clone (not the age key).
+  gitTokenSecretRef:
+    name: platform-git-token
+    key: token
+  # age private key material for SOPS decryption (keys.txt format).
+  ageKeySecretRef:
+    name: platform-age-key
+    key: keys.txt
+  pollInterval: 1m
+  allowOwnNamespace: false
+  webhook:
+    pathID: platform-secrets
+    secretRef:
+      # HMAC secret shared with your Git host webhook configuration.
+      name: platform-webhook-signing
+      key: secret

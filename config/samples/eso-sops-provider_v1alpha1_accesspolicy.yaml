@@ -1,0 +1,19 @@
+# Grants read access to secret addresses (namespace/templateName) for TokenReview clients.
+---
+apiVersion: eso-sops-provider.vymarkov.github.io/v1alpha1
+kind: AccessPolicy
+metadata:
+  name: team-a-eso-reader
+spec:
+  subjects:
+    - serviceAccount:
+        namespace: team-a
+        name: external-secrets
+  allowedAddresses:
+  # ESO remoteRef.key uses namespace/templateName.
+    - exact: team-a/app-db
+    - prefix: team-a/shared/
+  repositoryRefs:
+    - name: platform-secrets
+    - name: team-secrets
+      namespace: team-a

@@ -1,0 +1,139 @@
+# Deploying eso-sops-provider
+
+Install the Helm chart after creating the secrets API TLS material and (for production)
+configuring network isolation between the ESO secrets listener and the Git webhook listener.
+
+## Helm install
+
+CRDs ship under `charts/eso-sops-provider/crds/` and are applied on `helm install` / `helm upgrade`.
+
+```bash
+helm upgrade --install eso-sops-provider ./charts/eso-sops-provider \
+  --namespace eso-sops-provider-system --create-namespace \
+  --set image.tag=0.1.0
+```
+
+Defaults: one replica, TLS secrets API on port 8443, plain HTTP Git webhooks on port 8080,
+`forceSync` enabled.
+
+### Secrets API TLS
+
+Production requires TLS (`httpPlain: false`, the default). Create a Kubernetes `Secret` with
+`tls.crt` and `tls.key` before install (name defaults to `eso-sops-provider-secrets-api-tls`):
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout tls.key -out tls.crt -days 365 \
+  -subj "/CN=eso-sops-provider-secrets-api"
+
+kubectl create secret tls eso-sops-provider-secrets-api-tls \
+  --cert=tls.crt --key=tls.key \
+  -n eso-sops-provider-system
+```
+
+ESO must trust this certificate (install a CA-signed cert in production, or configure ESO
+webhook `caBundle` / skip-verify only in development).
+
+For local dev only, set `httpPlain: true` — tokens and secret values traverse the network in clear text.
+
+### Two Services, two exposure models
+
+| Service | Port | Purpose |
+| --- | --- | --- |
+| `<release>-secrets` | 8443 (TLS) | ESO webhook provider — **cluster-internal only** |
+| `<release>-webhook` | 8080 (HTTP) | Git host push webhooks — may use Ingress / LoadBalancer |
+
+Never expose the **secrets** Service on the public internet. Git providers need reachability
+only to the **webhook** Service (or an Ingress that targets it). The chart uses `ClusterIP`
+for both; choose Ingress, Gateway API, or `LoadBalancer` for webhooks separately.
+
+Example webhook URL path: `http://<webhook-host>/hooks/<pathID>` (see `WebhookSpec.pathID` on repository CRs).
+
+## Readiness and cold start (503)
+
+Until at least one repository sync succeeds, the in-memory snapshot is empty. The readiness
+probe (`GET /readyz` on port 8081) fails and the **secrets API returns HTTP 503** for reads.
+This is intentional — ESO must not treat missing templates as deletions (404).
+
+Wait for:
+
+1. `kubectl wait deployment -l app.kubernetes.io/name=eso-sops-provider -n <ns> --for=condition=Available`
+2. Repository CR `status.ready: true`
+
+Then point ESO `SecretStore` / `ClusterSecretStore` webhook URLs at the secrets Service.
+
+## ESO SecretStore (webhook provider)
+
+Use the cluster-internal secrets Service DNS name and TLS (or HTTP only when `httpPlain` is set).
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: eso-sops-git
+spec:
+  provider:
+    webhook:
+      url: https://eso-sops-provider-secrets.eso-sops-provider-system.svc:8443/v1/secrets/{{ .remoteRef.namespace }}/{{ .remoteRef.key }}
+      result:
+        jsonPath: "$.data"
+      headers:
+        Authorization:
+          secretRef:
+            name: eso-sops-token
+            key: token
+            namespace: external-secrets
+```
+
+Adjust the URL template to match your ESO version’s webhook provider docs. `remoteRef.key` on
+`ExternalSecret` must be `namespace/templateName` (the SopsSecret template name).
+
+Put a Kubernetes ServiceAccount token (for TokenReview) or configured bearer value in the
+referenced `Secret` header — ESO does not inject ServiceAccount tokens automatically.
+
+## NetworkPolicy
+
+Enable the chart example when your CNI supports policies:
+
+```yaml
+networkPolicy:
+  enabled: true
+```
+
+Label namespaces that run ESO (or other secrets API clients) with
+`eso-sops-provider.eso-access: allowed` (configurable via `networkPolicy.secretsFromNamespaceLabel`).
+Tighten webhook ingress (`allowWebhookFromAnyNamespace: false`) and add explicit rules for your
+Ingress controller namespace in a forked template if needed.
+
+Recommended baseline:
+
+- **Deny** ingress to the secrets port from the world; allow only labeled ESO/workload namespaces.
+- **Allow** webhook port only from your Git webhook ingress path.
+- **Allow** egress to `443` (Git + Kubernetes API) and DNS.
+
+See `charts/eso-sops-provider/templates/networkpolicy.yaml`.
+
+## Samples
+
+Example CRs (placeholders only):
+
+- `config/samples/eso-sops-provider_v1alpha1_clustergitrepository.yaml`
+- `config/samples/eso-sops-provider_v1alpha1_gitrepository.yaml`
+- `config/samples/eso-sops-provider_v1alpha1_accesspolicy.yaml`
+
+Create the referenced `Secret` objects before applying repository CRs.
+
+## Operator flags (Helm-mapped)
+
+| Flag | Helm value |
+| --- | --- |
+| `--secrets-addr` | `secretsService.port` |
+| `--git-webhook-addr` | `webhookService.port` |
+| `--secrets-cert-dir` | TLS volume when `httpPlain: false` |
+| `--http-plain` | `httpPlain` |
+| `--force-sync` | `forceSync` |
+| `--secrets-namespace` | `secretsNamespace` or release namespace |
+| `--leader-elect` | `leaderElection.enabled` |
+
+High availability: set `replicaCount` &gt; 1 and `leaderElection.enabled: true`. HTTP servers
+(secrets API and Git webhook) run on every replica without leader election.
