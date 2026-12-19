@@ -67,6 +67,10 @@ changelog:
       - "^test:"
       - "^chore:"
 
+# GoReleaser expands every ${name} and $name in sign args itself, before the shell
+# runs: only artifact, signature, certificate and digest exist there, and any other
+# name (shell variables, ${VAR:-default}) becomes an empty string. Keep these
+# scripts free of other variables. Local dry-runs: goreleaser release --skip=sign.
 signs:
   - cmd: sh
     certificate: "${artifact}.pem"
@@ -75,35 +79,25 @@ signs:
     args:
       - -ec
       - |
-        if [ -n "${GITHUB_ACTIONS:-}" ]; then
-          log="$(dirname "${signature}")/sign-blob.log"
-          cosign sign-blob \
-            --output-certificate="${certificate}" \
-            --output-signature="${signature}" \
-            "${artifact}" \
-            --yes >"${log}" 2>&1 || { cat "${log}" >&2; exit 1; }
-          # GitHub rejects empty uploads (400 Bad Content-Length); fail here with cosign's output.
-          if [ ! -s "${signature}" ] || [ ! -s "${certificate}" ]; then
-            echo "cosign wrote an empty signature or certificate:" >&2
-            cat "${log}" >&2
-            exit 1
-          fi
-          exit 0
+        cosign sign-blob \
+          --output-certificate="${certificate}" \
+          --output-signature="${signature}" \
+          "${artifact}" \
+          --yes >"${signature}.log" 2>&1 || { cat "${signature}.log" >&2; exit 1; }
+        # GitHub rejects empty uploads (400 Bad Content-Length): fail here with cosign's output.
+        if [ ! -s "${signature}" ] || [ ! -s "${certificate}" ]; then
+          echo "cosign wrote an empty signature or certificate:" >&2
+          cat "${signature}.log" >&2
+          exit 1
         fi
-        echo "skipping cosign outside GitHub Actions (snapshot/local dry-run)" >&2
-        : >"${certificate}"
-        : >"${signature}"
 
 docker_signs:
-  - cmd: sh
+  - cmd: cosign
     artifacts: manifests
     args:
-      - -ec
-      - |
-        if [ -n "${GITHUB_ACTIONS:-}" ]; then
-          exec cosign sign "${artifact}@${digest}" --yes
-        fi
-        echo "skipping docker cosign outside GitHub Actions" >&2
+      - sign
+      - "${artifact}@${digest}"
+      - --yes
 
 release:
   github:
