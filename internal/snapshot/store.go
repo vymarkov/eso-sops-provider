@@ -12,18 +12,18 @@ import (
 )
 
 var (
-	ErrNotReady  = errors.New("snapshot store not ready")
-	ErrNotFound  = errors.New("secret address not found")
-	ErrConflict  = errors.New("secret address claimed by multiple repositories")
+	ErrNotReady = errors.New("snapshot store not ready")
+	ErrNotFound = errors.New("secret address not found")
+	ErrConflict = errors.New("secret address claimed by multiple repositories")
 )
 
 type repoEntry struct {
 	secrets map[address.Address]map[string][]byte
 
-	removed    bool
-	policy     esosopsv1alpha1.RemovalPolicy
-	removedAt  time.Time
-	grace      time.Duration
+	removed   bool
+	policy    esosopsv1alpha1.RemovalPolicy
+	removedAt time.Time
+	grace     time.Duration
 }
 
 // Store holds the global decrypted-secret snapshot across Git repositories.
@@ -61,17 +61,15 @@ func (s *Store) Ready() bool {
 }
 
 // ReplaceRepo atomically replaces all secrets contributed by repoID.
-// An empty secrets map clears that repo's contribution.
+// An empty secrets map clears that repo's contribution. Any earlier removal state
+// (Retain / StopServingAfter) for repoID is discarded.
 func (s *Store) ReplaceRepo(repoID string, secrets map[address.Address]map[string][]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	entry := s.repos[repoID]
-	if entry == nil {
-		entry = &repoEntry{}
-		s.repos[repoID] = entry
-	}
-	entry.secrets = deepCopyAddressMap(secrets)
+	// Always start from a fresh entry so a recreated repo with the same ID does not
+	// inherit removed/grace/policy state from an earlier RemoveRepo.
+	s.repos[repoID] = &repoEntry{secrets: deepCopyAddressMap(secrets)}
 	return nil
 }
 

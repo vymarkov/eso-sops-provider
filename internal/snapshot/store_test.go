@@ -165,3 +165,40 @@ func TestRemoveRepoStopServingAfter(t *testing.T) {
 		t.Fatalf("Get after grace = %v, want ErrNotFound", err)
 	}
 }
+
+func TestReplaceRepoAfterRemoveRepoServesAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, policy := range []esosopsv1alpha1.RemovalPolicy{
+		esosopsv1alpha1.RemovalPolicyStopServingAfter,
+		esosopsv1alpha1.RemovalPolicyRetain,
+	} {
+		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
+
+			current := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+			s := newStoreWithClock(func() time.Time { return current })
+			s.MarkReady()
+
+			a := addr("ns", "recreated")
+			secrets := map[address.Address]map[string][]byte{a: {"k": []byte("v")}}
+			_ = s.ReplaceRepo("repo-a", secrets)
+
+			s.RemoveRepo("repo-a", policy, time.Hour, current)
+
+			// Recreate the repo CR with the same ID, then let the old grace elapse.
+			if err := s.ReplaceRepo("repo-a", secrets); err != nil {
+				t.Fatal(err)
+			}
+			current = current.Add(2 * time.Hour)
+
+			got, err := s.Get(a)
+			if err != nil {
+				t.Fatalf("Get after recreate + elapsed grace = %v, want data", err)
+			}
+			if string(got["k"]) != "v" {
+				t.Fatalf("Get = %q", got["k"])
+			}
+		})
+	}
+}
