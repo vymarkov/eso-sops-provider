@@ -4,9 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 )
 
@@ -45,6 +48,82 @@ func TestDefaultRemovalPolicy_isStopServing(t *testing.T) {
 	SetGitRepositoryDefaults(&gr)
 	if gr.Spec.RemovalPolicy != RemovalPolicyStopServing {
 		t.Fatalf("GitRepository default RemovalPolicy = %q, want %q", gr.Spec.RemovalPolicy, RemovalPolicyStopServing)
+	}
+}
+
+func TestDefaultPollInterval_isOneMinute(t *testing.T) {
+	t.Parallel()
+
+	var cgr ClusterGitRepository
+	SetClusterGitRepositoryDefaults(&cgr)
+	if cgr.Spec.PollInterval.Duration != time.Minute {
+		t.Fatalf("ClusterGitRepository default PollInterval = %v, want 1m", cgr.Spec.PollInterval.Duration)
+	}
+
+	var gr GitRepository
+	SetGitRepositoryDefaults(&gr)
+	if gr.Spec.PollInterval.Duration != time.Minute {
+		t.Fatalf("GitRepository default PollInterval = %v, want 1m", gr.Spec.PollInterval.Duration)
+	}
+}
+
+func TestValidatePollInterval_enforcesMinimum(t *testing.T) {
+	t.Parallel()
+
+	if err := ValidatePollInterval(metav1.Duration{Duration: 5 * time.Second}); err == nil {
+		t.Fatal("ValidatePollInterval(5s): expected error")
+	}
+	if err := ValidatePollInterval(metav1.Duration{Duration: 10 * time.Second}); err != nil {
+		t.Fatalf("ValidatePollInterval(10s) = %v, want nil", err)
+	}
+	if err := ValidatePollInterval(metav1.Duration{}); err != nil {
+		t.Fatalf("ValidatePollInterval(empty) = %v, want nil (uses default)", err)
+	}
+}
+
+func TestClusterGitRepositoryCRD_pollIntervalSchema(t *testing.T) {
+	prop := crdSpecProperty(t, "eso-sops-provider.vymarkov.github.io_clustergitrepositories.yaml", "pollInterval")
+
+	if prop.Default == nil || prop.Default.Raw == nil {
+		t.Fatal("pollInterval: expected default in CRD schema")
+	}
+	if got := string(prop.Default.Raw); got != `"1m"` {
+		t.Fatalf("pollInterval default = %s, want \"1m\"", got)
+	}
+
+	if len(prop.XValidations) == 0 {
+		t.Fatal("pollInterval: expected x-kubernetes-validations (CEL min 10s)")
+	}
+	found := false
+	for _, v := range prop.XValidations {
+		if strings.Contains(v.Rule, "duration('10s')") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("pollInterval CEL validations = %#v, want rule containing duration('10s')", prop.XValidations)
+	}
+}
+
+func TestClusterGitRepository_defaultAllowOwnNamespace_isFalse(t *testing.T) {
+	t.Parallel()
+
+	var cgr ClusterGitRepository
+	SetClusterGitRepositoryDefaults(&cgr)
+	if cgr.Spec.AllowOwnNamespace {
+		t.Fatal("ClusterGitRepository default AllowOwnNamespace = true, want false")
+	}
+}
+
+func TestClusterGitRepositoryCRD_allowOwnNamespaceDefaultFalse(t *testing.T) {
+	prop := crdSpecProperty(t, "eso-sops-provider.vymarkov.github.io_clustergitrepositories.yaml", "allowOwnNamespace")
+
+	if prop.Default == nil || prop.Default.Raw == nil {
+		t.Fatal("allowOwnNamespace: expected default in CRD schema")
+	}
+	if string(prop.Default.Raw) != "false" {
+		t.Fatalf("allowOwnNamespace default = %s, want false", string(prop.Default.Raw))
 	}
 }
 

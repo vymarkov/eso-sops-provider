@@ -105,6 +105,17 @@ type GitRepositoryCommonSpec struct {
 	RemovalGracePeriod metav1.Duration `json:"removalGracePeriod,omitempty"`
 }
 
+// ValidatePollInterval mirrors the CRD CEL rule for pollInterval minimum duration.
+func ValidatePollInterval(d metav1.Duration) error {
+	if d.Duration == 0 {
+		return nil
+	}
+	if d.Duration < 10*time.Second {
+		return fmt.Errorf("pollInterval must be at least 10s")
+	}
+	return nil
+}
+
 func setGitRepositoryCommonDefaults(spec *GitRepositoryCommonSpec) {
 	if spec.RemovalPolicy == "" {
 		spec.RemovalPolicy = RemovalPolicyStopServing

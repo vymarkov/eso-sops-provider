@@ -21,6 +21,9 @@ import (
 )
 
 // AccessPolicySpec defines who may read which secret addresses from which repositories.
+//
+// Cross-field validation (e.g. each subject sets exactly one of ServiceAccount, Namespace,
+// or BearerClientID) is deferred to Task 5 AuthZ / validating webhook.
 type AccessPolicySpec struct {
 	// Subjects identify clients permitted by this policy.
 	// +kubebuilder:validation:MinItems=1
