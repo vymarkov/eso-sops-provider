@@ -4,7 +4,6 @@ package controllers
 
 import (
 	"github.com/vymarkov/eso-sops-provider/internal/authz"
-	"github.com/vymarkov/eso-sops-provider/internal/forcesync"
 	"github.com/vymarkov/eso-sops-provider/internal/snapshot"
 )
 
@@ -13,6 +12,6 @@ type Deps struct {
 	Loader     Loader
 	Store      *snapshot.Store
 	Registry   *WebhookRegistry
-	Annotator  *forcesync.Annotator // nil disables force-sync
+	Annotator  Annotator // nil disables force-sync
 	Authorizer *authz.Authorizer
 }

@@ -28,6 +28,30 @@ import (
 	"github.com/vymarkov/eso-sops-provider/internal/snapshot"
 )
 
+type spyAnnotator struct {
+	mu    sync.Mutex
+	calls []map[address.Address]struct{}
+}
+
+func (s *spyAnnotator) Annotate(_ context.Context, c map[address.Address]struct{}) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, c)
+	return nil
+}
+
+func (s *spyAnnotator) sawDeleteOf(a address.Address) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Delete-time calls are the ones after the initial sync call.
+	for _, c := range s.calls[min(1, len(s.calls)):] {
+		if _, ok := c[a]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 type fakeLoader struct {
 	mu      sync.Mutex
 	secrets map[address.Address]map[string][]byte
@@ -62,6 +86,7 @@ var (
 	}}
 	store     = snapshot.NewStore()
 	authzr, _ = authz.NewAuthorizer()
+	spy       = &spyAnnotator{}
 )
 
 func TestMain(m *testing.M) {
@@ -90,7 +115,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	k8s = mgr.GetClient()
-	deps := Deps{Loader: loader, Store: store, Registry: NewWebhookRegistry(), Authorizer: authzr}
+	deps := Deps{Loader: loader, Store: store, Registry: NewWebhookRegistry(), Authorizer: authzr, Annotator: spy}
 	must := func(err error) {
 		if err != nil {
 			panic(err)
@@ -191,6 +216,12 @@ func TestClusterGitRepositoryReadyThenStopServing(t *testing.T) {
 	})
 	if _, err := store.Get(address.FromParts("team", "db")); !errors.Is(err, snapshot.ErrNotFound) {
 		t.Fatalf("after StopServing want ErrNotFound, got %v", err)
+	}
+	if !spy.sawDeleteOf(address.FromParts("team", "db")) {
+		t.Fatal("StopServing delete must force-sync prior addresses")
+	}
+	if !store.Ready() {
+		t.Fatal("store must be ready after a sync")
 	}
 	if authzr.Allow(authn.ServiceAccount{Namespace: "team", Name: "x"}, address.FromParts("team", "db"), "cluster/main") {
 		t.Fatal("own-namespace grant must be dropped on delete")

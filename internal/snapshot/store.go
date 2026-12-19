@@ -53,6 +53,13 @@ func (s *Store) MarkReady() {
 	s.ready = true
 }
 
+// Ready reports whether MarkReady has been called.
+func (s *Store) Ready() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ready
+}
+
 // ReplaceRepo atomically replaces all secrets contributed by repoID.
 // An empty secrets map clears that repo's contribution.
 func (s *Store) ReplaceRepo(repoID string, secrets map[address.Address]map[string][]byte) error {

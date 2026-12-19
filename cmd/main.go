@@ -233,6 +233,15 @@ func main() {
 		setupLog.Error(err, "Failed to build authorizer")
 		os.Exit(1)
 	}
+	if err := mgr.AddReadyzCheck("readyz", func(*http.Request) error {
+		if !store.Ready() {
+			return errors.New("snapshot not ready: no repository has synced yet")
+		}
+		return nil
+	}); err != nil {
+		setupLog.Error(err, "Failed to set up ready check")
+		os.Exit(1)
+	}
 	registry := controllers.NewWebhookRegistry()
 	deps := controllers.Deps{
 		Loader: controllers.GitLoader{}, Store: store, Registry: registry, Authorizer: authorizer,
@@ -301,10 +310,7 @@ func main() {
 		setupLog.Error(err, "Failed to set up health check")
 		os.Exit(1)
 	}
-	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
-		setupLog.Error(err, "Failed to set up ready check")
-		os.Exit(1)
-	}
+	// readyz is registered below, once the snapshot store exists.
 
 	setupLog.Info("Starting manager")
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {

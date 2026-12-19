@@ -25,7 +25,6 @@ import (
 
 	esosopsv1alpha1 "github.com/vymarkov/eso-sops-provider/api/v1alpha1"
 	"github.com/vymarkov/eso-sops-provider/internal/address"
-	"github.com/vymarkov/eso-sops-provider/internal/forcesync"
 	"github.com/vymarkov/eso-sops-provider/internal/gitrepo"
 	"github.com/vymarkov/eso-sops-provider/internal/snapshot"
 	"github.com/vymarkov/eso-sops-provider/internal/sopssecret"
@@ -90,20 +89,25 @@ func (l GitLoader) Load(ctx context.Context, in LoadInput) (map[address.Address]
 	return secrets, rev, nil
 }
 
+// Annotator refreshes ExternalSecrets for changed addresses (forcesync.Annotator satisfies it).
+type Annotator interface {
+	Annotate(ctx context.Context, changed map[address.Address]struct{}) error
+}
+
 // engine holds the state shared by both repository reconcilers.
 type engine struct {
 	client    client.Client
 	loader    Loader
 	store     *snapshot.Store
 	registry  *WebhookRegistry
-	annotator *forcesync.Annotator
+	annotator Annotator
 	now       func() time.Time
 
 	mu      sync.Mutex
 	applied map[string]map[address.Address]string // repoID -> addr -> content hash
 }
 
-func newEngine(c client.Client, l Loader, s *snapshot.Store, r *WebhookRegistry, a *forcesync.Annotator) *engine {
+func newEngine(c client.Client, l Loader, s *snapshot.Store, r *WebhookRegistry, a Annotator) *engine {
 	return &engine{client: c, loader: l, store: s, registry: r, annotator: a, now: time.Now,
 		applied: map[string]map[address.Address]string{}}
 }
@@ -128,8 +132,20 @@ func (e *engine) finalizeDelete(ctx context.Context, t target) error {
 	e.store.RemoveRepo(t.repoID, t.spec.RemovalPolicy, t.spec.RemovalGracePeriod.Duration, e.now())
 	e.registry.Remove(t.repoID)
 	e.mu.Lock()
+	prior := make(map[address.Address]struct{}, len(e.applied[t.repoID]))
+	for a := range e.applied[t.repoID] {
+		prior[a] = struct{}{}
+	}
 	delete(e.applied, t.repoID)
 	e.mu.Unlock()
+	// StopServing: addresses vanish now, so make ESO re-fetch and observe the 404.
+	// Retain keeps serving, and StopServingAfter is still inside its grace period
+	// (no refresh when the grace ends; ESO sees it on its next poll).
+	if e.annotator != nil && len(prior) > 0 && t.spec.RemovalPolicy == esosopsv1alpha1.RemovalPolicyStopServing {
+		if err := e.annotator.Annotate(ctx, prior); err != nil {
+			logf.FromContext(ctx).Error(err, "force-sync on delete failed", "repo", t.repoID)
+		}
+	}
 	controllerutil.RemoveFinalizer(t.obj, Finalizer)
 	return client.IgnoreNotFound(e.client.Update(ctx, t.obj))
 }
