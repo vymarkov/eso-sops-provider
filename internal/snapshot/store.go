@@ -72,7 +72,15 @@ func (s *Store) ReplaceRepo(repoID string, secrets map[address.Address]map[strin
 func (s *Store) Get(addr address.Address) (map[string][]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.getLocked(addr)
+	data, _, err := s.getClaimLocked(addr)
+	return data, err
+}
+
+// GetClaim returns decrypted secret data and the single claiming repoID for addr.
+func (s *Store) GetClaim(addr address.Address) (map[string][]byte, string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.getClaimLocked(addr)
 }
 
 // RemoveRepo applies removalPolicy when a repository CR is deleted or disabled.
@@ -101,18 +109,19 @@ func (s *Store) RemoveRepo(repoID string, policy esosopsv1alpha1.RemovalPolicy, 
 	}
 }
 
-func (s *Store) getLocked(addr address.Address) (map[string][]byte, error) {
+func (s *Store) getClaimLocked(addr address.Address) (map[string][]byte, string, error) {
 	if !s.ready {
-		return nil, ErrNotReady
+		return nil, "", ErrNotReady
 	}
 
 	var (
-		found    map[string][]byte
+		found     map[string][]byte
+		repoID    string
 		claimants int
 	)
 
 	now := s.now()
-	for _, entry := range s.repos {
+	for id, entry := range s.repos {
 		if !repoServes(entry, now) {
 			continue
 		}
@@ -123,16 +132,17 @@ func (s *Store) getLocked(addr address.Address) (map[string][]byte, error) {
 		claimants++
 		if claimants == 1 {
 			found = data
+			repoID = id
 		}
 	}
 
 	if claimants > 1 {
-		return nil, ErrConflict
+		return nil, "", ErrConflict
 	}
 	if claimants == 0 {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
-	return deepCopySecretMap(found), nil
+	return deepCopySecretMap(found), repoID, nil
 }
 
 func repoServes(entry *repoEntry, now time.Time) bool {
