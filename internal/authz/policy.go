@@ -5,6 +5,7 @@ package authz
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	esosopsv1alpha1 "github.com/vymarkov/eso-sops-provider/api/v1alpha1"
 	"github.com/vymarkov/eso-sops-provider/internal/address"
@@ -13,20 +14,22 @@ import (
 
 // Authorizer evaluates cluster AccessPolicy rules against principals and secret addresses.
 type Authorizer struct {
+	mu       sync.RWMutex
 	policies []compiledPolicy
+	ownNS    map[string]bool
 }
 
 type compiledPolicy struct {
-	subjects    []compiledSubject
-	addresses   []allowedAddressRule
-	repoRefs    []esosopsv1alpha1.RepositoryRef
-	repoAny     bool
+	subjects  []compiledSubject
+	addresses []allowedAddressRule
+	repoRefs  []esosopsv1alpha1.RepositoryRef
+	repoAny   bool
 }
 
 type compiledSubject struct {
-	kind       subjectKind
-	ns, name   string
-	bearerID   string
+	kind     subjectKind
+	ns, name string
+	bearerID string
 }
 
 type subjectKind int
@@ -44,20 +47,53 @@ type allowedAddressRule struct {
 
 // NewAuthorizer builds an Authorizer from in-memory AccessPolicy specs (e.g. CRD objects).
 func NewAuthorizer(policies ...esosopsv1alpha1.AccessPolicy) (*Authorizer, error) {
-	out := &Authorizer{policies: make([]compiledPolicy, 0, len(policies))}
+	compiled, err := compileAll(policies)
+	if err != nil {
+		return nil, err
+	}
+	return &Authorizer{policies: compiled}, nil
+}
+
+func compileAll(policies []esosopsv1alpha1.AccessPolicy) ([]compiledPolicy, error) {
+	out := make([]compiledPolicy, 0, len(policies))
 	for i := range policies {
 		cp, err := compilePolicy(policies[i].Spec)
 		if err != nil {
 			return nil, fmt.Errorf("access policy %q: %w", policies[i].Name, err)
 		}
-		out.policies = append(out.policies, cp)
+		out = append(out, cp)
 	}
 	return out, nil
 }
 
+// SetPolicies atomically replaces all compiled policies. On a compile error the
+// previous policies stay in effect.
+func (a *Authorizer) SetPolicies(policies []esosopsv1alpha1.AccessPolicy) error {
+	compiled, err := compileAll(policies)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.policies = compiled
+	a.mu.Unlock()
+	return nil
+}
+
+// SetOwnNamespaceRepos replaces the repoID -> allowOwnNamespace map. A service
+// account may read its own namespace from a repo whose entry is true, without an AccessPolicy.
+func (a *Authorizer) SetOwnNamespaceRepos(repos map[string]bool) {
+	cp := make(map[string]bool, len(repos))
+	for k, v := range repos {
+		cp[k] = v
+	}
+	a.mu.Lock()
+	a.ownNS = cp
+	a.mu.Unlock()
+}
+
 func compilePolicy(spec esosopsv1alpha1.AccessPolicySpec) (compiledPolicy, error) {
 	cp := compiledPolicy{
-		repoAny: len(spec.RepositoryRefs) == 0,
+		repoAny:  len(spec.RepositoryRefs) == 0,
 		repoRefs: append([]esosopsv1alpha1.RepositoryRef(nil), spec.RepositoryRefs...),
 	}
 	for j, sub := range spec.Subjects {
@@ -143,6 +179,8 @@ func compileAllowedAddress(aa esosopsv1alpha1.AllowedAddress) (allowedAddressRul
 
 // Allow returns true when any compiled policy permits principal to read addr from repoID.
 func (a *Authorizer) Allow(principal authn.Principal, addr address.Address, repoID string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	for _, p := range a.policies {
 		if !policyMatchesRepo(p, repoID) {
 			continue
@@ -153,6 +191,9 @@ func (a *Authorizer) Allow(principal authn.Principal, addr address.Address, repo
 		if policyMatchesAddress(p, addr) {
 			return true
 		}
+	}
+	if sa, ok := principal.(authn.ServiceAccount); ok && a.ownNS[repoID] && addr.Namespace == sa.Namespace {
+		return true
 	}
 	return false
 }

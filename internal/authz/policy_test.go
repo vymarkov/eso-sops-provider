@@ -222,3 +222,53 @@ func TestRepositoryRefBinding(t *testing.T) {
 		t.Fatal("wrong repo must deny")
 	}
 }
+func TestOwnNamespaceRepos(t *testing.T) {
+	t.Parallel()
+
+	az, err := NewAuthorizer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sa := authn.ServiceAccount{Namespace: "team", Name: "eso"}
+
+	if az.Allow(sa, addr("team", "db"), "cluster/r") {
+		t.Fatal("own namespace must be denied by default")
+	}
+	az.SetOwnNamespaceRepos(map[string]bool{"cluster/r": true})
+	if !az.Allow(sa, addr("team", "db"), "cluster/r") {
+		t.Fatal("own namespace should be allowed when flag set")
+	}
+	if az.Allow(sa, addr("other", "db"), "cluster/r") {
+		t.Fatal("other namespace must stay denied")
+	}
+	if az.Allow(sa, addr("team", "db"), "cluster/other") {
+		t.Fatal("other repo must stay denied")
+	}
+	if az.Allow(authn.BearerClient{ID: "x"}, addr("team", "db"), "cluster/r") {
+		t.Fatal("bearer client has no own namespace")
+	}
+}
+
+func TestSetPoliciesKeepsLastGoodOnError(t *testing.T) {
+	t.Parallel()
+
+	az, err := NewAuthorizer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := esosopsv1alpha1.AccessPolicy{Spec: esosopsv1alpha1.AccessPolicySpec{
+		Subjects:         []esosopsv1alpha1.AccessPolicySubject{{BearerClientID: "c"}},
+		AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Exact: "a/b"}},
+	}}
+	if err := az.SetPolicies([]esosopsv1alpha1.AccessPolicy{good}); err != nil {
+		t.Fatal(err)
+	}
+	bad := esosopsv1alpha1.AccessPolicy{}
+	bad.Spec.Subjects = []esosopsv1alpha1.AccessPolicySubject{{}}
+	if err := az.SetPolicies([]esosopsv1alpha1.AccessPolicy{bad}); err == nil {
+		t.Fatal("want error")
+	}
+	if !az.Allow(authn.BearerClient{ID: "c"}, addr("a", "b"), "cluster/r") {
+		t.Fatal("last good policies must remain")
+	}
+}

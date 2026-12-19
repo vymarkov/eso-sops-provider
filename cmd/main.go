@@ -17,9 +17,17 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
+	"encoding/json"
+	"errors"
 	"flag"
+	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -27,15 +35,25 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	esosopsv1alpha1 "github.com/vymarkov/eso-sops-provider/api/v1alpha1"
+	"github.com/vymarkov/eso-sops-provider/controllers"
+	"github.com/vymarkov/eso-sops-provider/internal/authn"
+	"github.com/vymarkov/eso-sops-provider/internal/authz"
+	"github.com/vymarkov/eso-sops-provider/internal/forcesync"
+	"github.com/vymarkov/eso-sops-provider/internal/githook"
+	"github.com/vymarkov/eso-sops-provider/internal/secretsapi"
+	"github.com/vymarkov/eso-sops-provider/internal/snapshot"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -62,6 +80,9 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var tlsOpts []func(*tls.Config)
+	var secretsAddr, gitWebhookAddr, secretsCertDir, secretsCertName, secretsCertKey string
+	var secretsNamespace, bearerClientsFile string
+	var httpPlain, forceSync bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -81,6 +102,19 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.StringVar(&secretsAddr, "secrets-addr", ":8443", "Address of the ESO secrets API listener.")
+	flag.StringVar(&gitWebhookAddr, "git-webhook-addr", ":8080", "Address of the Git host webhook listener (plain HTTP).")
+	flag.StringVar(&secretsCertDir, "secrets-cert-dir", "", "Directory with the secrets API TLS certificate and key.")
+	flag.StringVar(&secretsCertName, "secrets-cert-name", "tls.crt", "Secrets API certificate file name.")
+	flag.StringVar(&secretsCertKey, "secrets-cert-key", "tls.key", "Secrets API key file name.")
+	flag.BoolVar(&httpPlain, "http-plain", false,
+		"Serve the secrets API over plain HTTP instead of TLS. Development only: tokens and secrets travel in clear text.")
+	flag.BoolVar(&forceSync, "force-sync", true,
+		"Annotate ExternalSecrets whose remoteRef.key changed so ESO refreshes them immediately.")
+	flag.StringVar(&secretsNamespace, "secrets-namespace", envOr("POD_NAMESPACE", "eso-sops-provider-system"),
+		"Namespace holding Secrets referenced by ClusterGitRepository objects.")
+	flag.StringVar(&bearerClientsFile, "bearer-clients-file", "",
+		`Optional JSON file: [{"clientID":"x","tokenHash":"<sha256 hex>"}]. Empty means TokenReview only.`)
 	opts := zap.Options{
 		Development: true,
 	}
@@ -181,6 +215,86 @@ func main() {
 		os.Exit(1)
 	}
 
+	restCfg := mgr.GetConfig()
+	kube, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		setupLog.Error(err, "Failed to build kubernetes client")
+		os.Exit(1)
+	}
+	bearer, err := loadBearerClients(bearerClientsFile)
+	if err != nil {
+		setupLog.Error(err, "Failed to load bearer clients")
+		os.Exit(1)
+	}
+
+	store := snapshot.NewStore()
+	authorizer, err := authz.NewAuthorizer()
+	if err != nil {
+		setupLog.Error(err, "Failed to build authorizer")
+		os.Exit(1)
+	}
+	registry := controllers.NewWebhookRegistry()
+	deps := controllers.Deps{
+		Loader: controllers.GitLoader{}, Store: store, Registry: registry, Authorizer: authorizer,
+	}
+	if forceSync {
+		deps.Annotator = &forcesync.Annotator{Client: mgr.GetClient()}
+	}
+
+	if err := controllers.NewClusterGitRepositoryReconciler(mgr.GetClient(), deps, secretsNamespace).
+		SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "ClusterGitRepository")
+		os.Exit(1)
+	}
+	if err := controllers.NewGitRepositoryReconciler(mgr.GetClient(), deps).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "GitRepository")
+		os.Exit(1)
+	}
+	if err := (&controllers.AccessPolicyReconciler{Client: mgr.GetClient(), Authorizer: authorizer}).
+		SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "AccessPolicy")
+		os.Exit(1)
+	}
+
+	secretsHandler := secretsapi.NewHandler(secretsapi.HandlerConfig{
+		Store: store,
+		AuthN: authn.Authenticator{Reviewer: &authn.K8sTokenReviewer{Client: kube}, Bearer: bearer},
+		AuthZ: authorizer,
+	})
+	secretsSrv := &http.Server{Addr: secretsAddr, Handler: secretsHandler, ReadHeaderTimeout: 10 * time.Second}
+	if !httpPlain {
+		if secretsCertDir == "" {
+			setupLog.Error(errors.New("--secrets-cert-dir is required"), "Secrets API needs TLS; use --http-plain for development only")
+			os.Exit(1)
+		}
+		cw, err := certwatcher.New(filepath.Join(secretsCertDir, secretsCertName), filepath.Join(secretsCertDir, secretsCertKey))
+		if err != nil {
+			setupLog.Error(err, "Failed to load secrets API certificate")
+			os.Exit(1)
+		}
+		secretsSrv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: cw.GetCertificate}
+		for _, o := range tlsOpts {
+			o(secretsSrv.TLSConfig)
+		}
+		if err := mgr.Add(manager.RunnableFunc(cw.Start)); err != nil {
+			setupLog.Error(err, "Failed to add certificate watcher")
+			os.Exit(1)
+		}
+	} else {
+		setupLog.Info("WARNING: secrets API served over plain HTTP (--http-plain)")
+	}
+	hookSrv := &http.Server{
+		Addr:              gitWebhookAddr,
+		Handler:           githook.NewHandler(githook.HandlerConfig{Lookup: registry.Lookup}),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	for name, srv := range map[string]*http.Server{"secrets-api": secretsSrv, "git-webhook": hookSrv} {
+		if err := mgr.Add(httpRunnable(name, srv, srv == secretsSrv && !httpPlain)); err != nil {
+			setupLog.Error(err, "Failed to add HTTP server", "server", name)
+			os.Exit(1)
+		}
+	}
+
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
@@ -196,5 +310,72 @@ func main() {
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
+	}
+}
+
+// envOr returns the environment variable key, or def when unset or empty.
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+// loadBearerClients reads optional bearer client credentials (hashes only).
+func loadBearerClients(path string) ([]authn.BearerClientCredential, error) {
+	if path == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var in []struct {
+		ClientID  string `json:"clientID"`
+		TokenHash string `json:"tokenHash"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	out := make([]authn.BearerClientCredential, 0, len(in))
+	for _, c := range in {
+		out = append(out, authn.BearerClientCredential{ClientID: c.ClientID, TokenHash: strings.ToLower(c.TokenHash)})
+	}
+	return out, nil
+}
+
+// httpRunnable runs srv under the manager lifecycle; it serves on all replicas (no leader election).
+func httpRunnable(name string, srv *http.Server, tlsOn bool) manager.Runnable {
+	return &serverRunnable{name: name, srv: srv, tlsOn: tlsOn}
+}
+
+type serverRunnable struct {
+	name  string
+	srv   *http.Server
+	tlsOn bool
+}
+
+func (s *serverRunnable) NeedLeaderElection() bool { return false }
+
+func (s *serverRunnable) Start(ctx context.Context) error {
+	errc := make(chan error, 1)
+	go func() {
+		setupLog.Info("Starting HTTP server", "server", s.name, "addr", s.srv.Addr, "tls", s.tlsOn)
+		if s.tlsOn {
+			errc <- s.srv.ListenAndServeTLS("", "")
+		} else {
+			errc <- s.srv.ListenAndServe()
+		}
+	}()
+	select {
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return s.srv.Shutdown(shutdownCtx)
 	}
 }
