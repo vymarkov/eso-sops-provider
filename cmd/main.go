@@ -340,6 +340,17 @@ func envOr(key, def string) string {
 	return def
 }
 
+// gitWebhookListenEnabled reports whether --git-webhook-addr should start the
+// plain-HTTP Git webhook listener. Empty, "off", and "disabled" skip the listener.
+func gitWebhookListenEnabled(addr string) bool {
+	switch strings.ToLower(strings.TrimSpace(addr)) {
+	case "", "off", "disabled":
+		return false
+	default:
+		return true
+	}
+}
+
 // loadBearerClients reads optional bearer client credentials (hashes only).
 func loadBearerClients(path string) ([]authn.BearerClientCredential, error) {
 	if path == "" {
