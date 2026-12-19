@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -82,21 +83,35 @@ func TestHandler_validHub256_triggersRefreshOnceOnBurst(t *testing.T) {
 	srv, calls := testHandler(t, 50*time.Millisecond)
 	body := []byte(`{"zen":"test"}`)
 
+	const burst = 5
 	var wg sync.WaitGroup
-	for range 5 {
+	var badStatus atomic.Int32
+	for range burst {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
-				r.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
-			})
+			req, err := http.NewRequest(http.MethodPost, srv.URL+"/hooks/"+testPathID, bytes.NewReader(body))
+			if err != nil {
+				badStatus.Add(1)
+				return
+			}
+			req.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				badStatus.Add(1)
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
-				t.Errorf("status %d want 200", resp.StatusCode)
+				badStatus.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
+	if badStatus.Load() != 0 {
+		t.Fatalf("burst hook requests: %d non-OK or failed", badStatus.Load())
+	}
 
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {

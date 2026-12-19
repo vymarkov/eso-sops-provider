@@ -91,12 +91,7 @@ func (s *Syncer) Sync(ctx context.Context, spec SyncSpec) (files map[string][]by
 		if prefix != "" && !strings.HasPrefix(f.Name, prefix) {
 			return nil
 		}
-		r, err := f.Blob.Reader()
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-		data, err := io.ReadAll(r)
+		data, err := readBlob(f)
 		if err != nil {
 			return err
 		}
@@ -108,4 +103,20 @@ func (s *Syncer) Sync(ctx context.Context, spec SyncSpec) (files map[string][]by
 	}
 
 	return files, rev, nil
+}
+
+func readBlob(f *object.File) ([]byte, error) {
+	r, err := f.Blob.Reader()
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(r)
+	closeErr := r.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	return data, nil
 }
