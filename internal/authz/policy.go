@@ -39,7 +39,7 @@ const (
 
 type allowedAddressRule struct {
 	exactNS, exactName string
-	prefixNS           string
+	prefix             string
 }
 
 // NewAuthorizer builds an Authorizer from in-memory AccessPolicy specs (e.g. CRD objects).
@@ -138,7 +138,7 @@ func compileAllowedAddress(aa esosopsv1alpha1.AllowedAddress) (allowedAddressRul
 	if prefix == "" {
 		return allowedAddressRule{}, fmt.Errorf("prefix must be non-empty")
 	}
-	return allowedAddressRule{prefixNS: prefix}, nil
+	return allowedAddressRule{prefix: prefix}, nil
 }
 
 // Allow returns true when any compiled policy permits principal to read addr from repoID.
@@ -225,7 +225,7 @@ func addressMatches(rule allowedAddressRule, addr address.Address) bool {
 	// Use a trailing slash (e.g. team/) to grant all secrets in namespace team; bare team
 	// matches team/<name> only (next rune after the prefix must be '/').
 	full := addr.String()
-	prefix := rule.prefixNS
+	prefix := rule.prefix
 	if !strings.HasPrefix(full, prefix) {
 		return false
 	}

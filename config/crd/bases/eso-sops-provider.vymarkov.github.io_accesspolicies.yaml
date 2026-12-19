@@ -38,23 +38,28 @@ spec:
           metadata:
             type: object
           spec:
-            description: AccessPolicySpec defines who may read which secret addresses
-              from which repositories.
+            description: |-
+              AccessPolicySpec defines who may read which secret addresses from which repositories.
+
+              Cross-field validation (e.g. each subject sets exactly one of ServiceAccount, Namespace,
+              or BearerClientID) is deferred to Task 5 AuthZ / validating webhook.
             properties:
               allowedAddresses:
                 description: AllowedAddresses lists exact namespace/name pairs and/or
-                  namespace prefixes.
+                  prefix rules on the full address string.
                 items:
-                  description: AllowedAddress grants access to an exact address or
-                    a namespace prefix.
+                  description: AllowedAddress grants access by exact namespace/name
+                    or by prefix on that canonical address string.
                   properties:
                     exact:
                       description: Exact matches a single secret address in namespace/name
                         form.
                       type: string
                     prefix:
-                      description: Prefix matches addresses whose namespace equals
-                        or begins with this prefix segment.
+                      description: |-
+                        Prefix matches when the full address string namespace/name has this prefix (strings.HasPrefix).
+                        A trailing slash scopes to one namespace segment (e.g. team/ matches team/<any-name> but not team-evil/<name>).
+                        Without a trailing slash, the rune after the prefix must be '/' (e.g. team matches team/x but not team-evil/x).
                       type: string
                   type: object
                 minItems: 1

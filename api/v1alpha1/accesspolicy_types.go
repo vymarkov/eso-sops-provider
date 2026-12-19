@@ -29,7 +29,7 @@ type AccessPolicySpec struct {
 	// +kubebuilder:validation:MinItems=1
 	Subjects []AccessPolicySubject `json:"subjects"`
 
-	// AllowedAddresses lists exact namespace/name pairs and/or namespace prefixes.
+	// AllowedAddresses lists exact namespace/name pairs and/or prefix rules on the full address string.
 	// +kubebuilder:validation:MinItems=1
 	AllowedAddresses []AllowedAddress `json:"allowedAddresses"`
 
@@ -63,13 +63,15 @@ type ServiceAccountSubject struct {
 	Name string `json:"name"`
 }
 
-// AllowedAddress grants access to an exact address or a namespace prefix.
+// AllowedAddress grants access by exact namespace/name or by prefix on that canonical address string.
 type AllowedAddress struct {
 	// Exact matches a single secret address in namespace/name form.
 	// +optional
 	Exact string `json:"exact,omitempty"`
 
-	// Prefix matches addresses whose namespace equals or begins with this prefix segment.
+	// Prefix matches when the full address string namespace/name has this prefix (strings.HasPrefix).
+	// A trailing slash scopes to one namespace segment (e.g. team/ matches team/<any-name> but not team-evil/<name>).
+	// Without a trailing slash, the rune after the prefix must be '/' (e.g. team matches team/x but not team-evil/x).
 	// +optional
 	Prefix string `json:"prefix,omitempty"`
 }
