@@ -103,7 +103,8 @@ func main() {
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.StringVar(&secretsAddr, "secrets-addr", ":8443", "Address of the ESO secrets API listener.")
-	flag.StringVar(&gitWebhookAddr, "git-webhook-addr", ":8080", "Address of the Git host webhook listener (plain HTTP).")
+	flag.StringVar(&gitWebhookAddr, "git-webhook-addr", ":8080",
+		"Address of the Git host webhook listener (plain HTTP). Empty, \"off\", or \"disabled\" skips the listener.")
 	flag.StringVar(&secretsCertDir, "secrets-cert-dir", "", "Directory with the secrets API TLS certificate and key.")
 	flag.StringVar(&secretsCertName, "secrets-cert-name", "tls.crt", "Secrets API certificate file name.")
 	flag.StringVar(&secretsCertKey, "secrets-cert-key", "tls.key", "Secrets API key file name.")
@@ -295,19 +296,25 @@ func main() {
 	} else {
 		setupLog.Info("WARNING: secrets API served over plain HTTP (--http-plain)")
 	}
-	hookSrv := &http.Server{
-		Addr:              gitWebhookAddr,
-		Handler:           githook.NewHandler(githook.HandlerConfig{Lookup: registry.Lookup}),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       120 * time.Second,
+	if err := mgr.Add(httpRunnable("secrets-api", secretsSrv, !httpPlain)); err != nil {
+		setupLog.Error(err, "Failed to add HTTP server", "server", "secrets-api")
+		os.Exit(1)
 	}
-	for name, srv := range map[string]*http.Server{"secrets-api": secretsSrv, "git-webhook": hookSrv} {
-		if err := mgr.Add(httpRunnable(name, srv, srv == secretsSrv && !httpPlain)); err != nil {
-			setupLog.Error(err, "Failed to add HTTP server", "server", name)
+	if gitWebhookListenEnabled(gitWebhookAddr) {
+		hookSrv := &http.Server{
+			Addr:              gitWebhookAddr,
+			Handler:           githook.NewHandler(githook.HandlerConfig{Lookup: registry.Lookup}),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
+		if err := mgr.Add(httpRunnable("git-webhook", hookSrv, false)); err != nil {
+			setupLog.Error(err, "Failed to add HTTP server", "server", "git-webhook")
 			os.Exit(1)
 		}
+	} else {
+		setupLog.Info("Git webhook listener disabled", "git-webhook-addr", gitWebhookAddr)
 	}
 
 	// +kubebuilder:scaffold:builder

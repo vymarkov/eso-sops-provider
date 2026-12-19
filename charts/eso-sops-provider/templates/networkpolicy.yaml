@@ -21,7 +21,7 @@ spec:
       ports:
         - port: {{ .Values.secretsService.port }}
           protocol: TCP
-    {{- if .Values.networkPolicy.allowWebhookFromAnyNamespace }}
+    {{- if and .Values.webhook.enabled .Values.networkPolicy.allowWebhookFromAnyNamespace }}
     - from:
         - namespaceSelector: {}
       ports:
