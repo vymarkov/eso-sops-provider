@@ -9,10 +9,13 @@ Release tags `v*` publish:
 
 | Artifact | Location |
 | --- | --- |
-| Container image | `ghcr.io/vymarkov/eso-sops-provider:<tag>` (multi-arch `linux/amd64`, `linux/arm64`) |
+| Container image | `ghcr.io/vymarkov/eso-sops-provider:<git-tag>` (multi-arch `linux/amd64`, `linux/arm64`) |
 | Helm chart (OCI) | `oci://ghcr.io/vymarkov/charts/eso-sops-provider` |
 
-Pull the image by tag (matches the Git tag, e.g. `v0.1.0`):
+Image tags on GHCR include the `v` prefix (same string as the Git tag, e.g. `v0.1.0`).
+Helm chart versions in OCI use semver **without** `v` (`helm install --version 0.1.0` for tag `v0.1.0`).
+
+Pull the image:
 
 ```bash
 docker pull ghcr.io/vymarkov/eso-sops-provider:v0.1.0
@@ -26,7 +29,10 @@ helm install eso-sops-provider oci://ghcr.io/vymarkov/charts/eso-sops-provider \
   --namespace eso-sops-provider-system --create-namespace
 ```
 
-Set `image.tag` to the release tag (without `v`) if you use a custom values file.
+Released charts set `appVersion` to the Git tag (`v0.1.0`). The deployment template uses
+`image.tag` when set, otherwise `Chart.AppVersion`, so the OCI install above pulls
+`ghcr.io/vymarkov/eso-sops-provider:v0.1.0` with no extra `--set`. Override only when pinning
+a different image: `--set image.tag=v0.1.0`.
 
 ### Cosign verification
 
@@ -59,7 +65,7 @@ CRDs ship under `charts/eso-sops-provider/crds/` and are applied on `helm instal
 ```bash
 helm upgrade --install eso-sops-provider ./charts/eso-sops-provider \
   --namespace eso-sops-provider-system --create-namespace \
-  --set image.tag=0.1.0
+  --set image.tag=v0.1.0
 ```
 
 Defaults: one replica, TLS secrets API on port 8443, plain HTTP Git webhooks on port 8080,
