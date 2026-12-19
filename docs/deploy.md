@@ -3,6 +3,55 @@
 Install the Helm chart after creating the secrets API TLS material and (for production)
 configuring network isolation between the ESO secrets listener and the Git webhook listener.
 
+## Published artifacts (GHCR)
+
+Release tags `v*` publish:
+
+| Artifact | Location |
+| --- | --- |
+| Container image | `ghcr.io/vymarkov/eso-sops-provider:<tag>` (multi-arch `linux/amd64`, `linux/arm64`) |
+| Helm chart (OCI) | `oci://ghcr.io/vymarkov/charts/eso-sops-provider` |
+
+Pull the image by tag (matches the Git tag, e.g. `v0.1.0`):
+
+```bash
+docker pull ghcr.io/vymarkov/eso-sops-provider:v0.1.0
+```
+
+Install from the OCI chart registry (Helm 3.8+):
+
+```bash
+helm install eso-sops-provider oci://ghcr.io/vymarkov/charts/eso-sops-provider \
+  --version 0.1.0 \
+  --namespace eso-sops-provider-system --create-namespace
+```
+
+Set `image.tag` to the release tag (without `v`) if you use a custom values file.
+
+### Cosign verification
+
+Images and Helm charts are signed with [cosign](https://docs.sigstore.dev/cosign/) (keyless,
+GitHub Actions OIDC). Verify a release image:
+
+```bash
+cosign verify ghcr.io/vymarkov/eso-sops-provider:v0.1.0 \
+  --certificate-identity-regexp 'https://github.com/vymarkov/eso-sops-provider/.github/workflows/release.yaml@refs/tags/v0.1.0' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Verify the Helm chart OCI artifact:
+
+```bash
+cosign verify ghcr.io/vymarkov/charts/eso-sops-provider:0.1.0 \
+  --certificate-identity-regexp 'https://github.com/vymarkov/eso-sops-provider/.github/workflows/release.yaml@refs/tags/v0.1.0' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Replace `v0.1.0` / `0.1.0` with the tag you installed. Checksums and SBOMs for Linux archives
+are attached to the [GitHub Release](https://github.com/vymarkov/eso-sops-provider/releases).
+
+CI only needs `GITHUB_TOKEN` with `packages: write` (workflow default for tagged releases).
+
 ## Helm install
 
 CRDs ship under `charts/eso-sops-provider/crds/` and are applied on `helm install` / `helm upgrade`.
