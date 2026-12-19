@@ -249,26 +249,36 @@ func TestOwnNamespaceRepos(t *testing.T) {
 	}
 }
 
-func TestSetPoliciesKeepsLastGoodOnError(t *testing.T) {
+func TestSetPoliciesSkipsInvalidAndAppliesValid(t *testing.T) {
 	t.Parallel()
 
 	az, err := NewAuthorizer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	good := esosopsv1alpha1.AccessPolicy{Spec: esosopsv1alpha1.AccessPolicySpec{
-		Subjects:         []esosopsv1alpha1.AccessPolicySubject{{BearerClientID: "c"}},
-		AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Exact: "a/b"}},
-	}}
-	if err := az.SetPolicies([]esosopsv1alpha1.AccessPolicy{good}); err != nil {
-		t.Fatal(err)
+	policy := func(client, exact string) esosopsv1alpha1.AccessPolicy {
+		return esosopsv1alpha1.AccessPolicy{Spec: esosopsv1alpha1.AccessPolicySpec{
+			Subjects:         []esosopsv1alpha1.AccessPolicySubject{{BearerClientID: client}},
+			AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Exact: exact}},
+		}}
 	}
 	bad := esosopsv1alpha1.AccessPolicy{}
+	bad.Name = "bad"
 	bad.Spec.Subjects = []esosopsv1alpha1.AccessPolicySubject{{}}
-	if err := az.SetPolicies([]esosopsv1alpha1.AccessPolicy{bad}); err == nil {
-		t.Fatal("want error")
+
+	if err := az.SetPolicies([]esosopsv1alpha1.AccessPolicy{policy("c", "a/b"), policy("d", "a/c")}); err != nil {
+		t.Fatal(err)
 	}
-	if !az.Allow(authn.BearerClient{ID: "c"}, addr("a", "b"), "cluster/r") {
-		t.Fatal("last good policies must remain")
+
+	// Revoke c, keep d, and add an invalid policy: the revocation must still take effect.
+	err = az.SetPolicies([]esosopsv1alpha1.AccessPolicy{bad, policy("d", "a/c")})
+	if err == nil {
+		t.Fatal("want informational error for skipped policy")
+	}
+	if az.Allow(authn.BearerClient{ID: "c"}, addr("a", "b"), "cluster/r") {
+		t.Fatal("revoked policy must no longer grant access")
+	}
+	if !az.Allow(authn.BearerClient{ID: "d"}, addr("a", "c"), "cluster/r") {
+		t.Fatal("valid policy must stay in effect")
 	}
 }

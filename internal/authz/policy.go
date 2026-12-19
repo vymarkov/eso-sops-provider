@@ -3,6 +3,7 @@
 package authz
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -47,36 +48,39 @@ type allowedAddressRule struct {
 
 // NewAuthorizer builds an Authorizer from in-memory AccessPolicy specs (e.g. CRD objects).
 func NewAuthorizer(policies ...esosopsv1alpha1.AccessPolicy) (*Authorizer, error) {
-	compiled, err := compileAll(policies)
+	compiled, err := compileValid(policies)
 	if err != nil {
 		return nil, err
 	}
 	return &Authorizer{policies: compiled}, nil
 }
 
-func compileAll(policies []esosopsv1alpha1.AccessPolicy) ([]compiledPolicy, error) {
+// compileValid compiles every policy it can and skips invalid ones, returning the
+// compiled set plus a joined error describing each skipped policy.
+func compileValid(policies []esosopsv1alpha1.AccessPolicy) ([]compiledPolicy, error) {
 	out := make([]compiledPolicy, 0, len(policies))
+	var errs []error
 	for i := range policies {
 		cp, err := compilePolicy(policies[i].Spec)
 		if err != nil {
-			return nil, fmt.Errorf("access policy %q: %w", policies[i].Name, err)
+			errs = append(errs, fmt.Errorf("access policy %q skipped: %w", policies[i].Name, err))
+			continue
 		}
 		out = append(out, cp)
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
-// SetPolicies atomically replaces all compiled policies. On a compile error the
-// previous policies stay in effect.
+// SetPolicies atomically replaces all compiled policies. Invalid policies are
+// skipped (they grant nothing) and the valid ones are applied, so a single bad
+// AccessPolicy cannot freeze revocations. The returned error, if any, lists the
+// skipped policies and is informational: the valid set is already in effect.
 func (a *Authorizer) SetPolicies(policies []esosopsv1alpha1.AccessPolicy) error {
-	compiled, err := compileAll(policies)
-	if err != nil {
-		return err
-	}
+	compiled, err := compileValid(policies)
 	a.mu.Lock()
 	a.policies = compiled
 	a.mu.Unlock()
-	return nil
+	return err
 }
 
 // SetOwnNamespaceRepos replaces the repoID -> allowOwnNamespace map. A service

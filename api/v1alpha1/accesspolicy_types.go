@@ -22,15 +22,17 @@ import (
 
 // AccessPolicySpec defines who may read which secret addresses from which repositories.
 //
-// Cross-field validation (e.g. each subject sets exactly one of ServiceAccount, Namespace,
-// or BearerClientID) is deferred to Task 5 AuthZ / validating webhook.
+// Cross-field rules are enforced by CEL on AccessPolicySubject and AllowedAddress and
+// again at runtime; invalid policies are skipped by the Authorizer.
 type AccessPolicySpec struct {
 	// Subjects identify clients permitted by this policy.
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
 	Subjects []AccessPolicySubject `json:"subjects"`
 
 	// AllowedAddresses lists exact namespace/name pairs and/or prefix rules on the full address string.
 	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
 	AllowedAddresses []AllowedAddress `json:"allowedAddresses"`
 
 	// RepositoryRefs optionally limits this policy to specific cluster or namespaced repositories.
@@ -39,7 +41,8 @@ type AccessPolicySpec struct {
 }
 
 // AccessPolicySubject identifies a TokenReview service account, all service accounts in a namespace, or a bearer client.
-// At least one of ServiceAccount, Namespace, or BearerClientID should be set.
+// Exactly one of ServiceAccount, Namespace, or BearerClientID must be set.
+// +kubebuilder:validation:XValidation:rule="(has(self.serviceAccount) ? 1 : 0) + (has(self.namespace) && size(self.namespace) > 0 ? 1 : 0) + (has(self.bearerClientID) && size(self.bearerClientID) > 0 ? 1 : 0) == 1",message="exactly one of serviceAccount, namespace, or bearerClientID must be set"
 type AccessPolicySubject struct {
 	// ServiceAccount matches a single Kubernetes service account.
 	// +optional
@@ -47,10 +50,12 @@ type AccessPolicySubject struct {
 
 	// Namespace matches all service accounts in the given namespace.
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
 	Namespace string `json:"namespace,omitempty"`
 
 	// BearerClientID matches a configured external bearer client ID.
 	// +optional
+	// +kubebuilder:validation:MaxLength=253
 	BearerClientID string `json:"bearerClientID,omitempty"`
 }
 
@@ -64,15 +69,19 @@ type ServiceAccountSubject struct {
 }
 
 // AllowedAddress grants access by exact namespace/name or by prefix on that canonical address string.
+// Exactly one of Exact or Prefix must be set.
+// +kubebuilder:validation:XValidation:rule="(has(self.exact) && size(self.exact) > 0 ? 1 : 0) + (has(self.prefix) && size(self.prefix) > 0 ? 1 : 0) == 1",message="exactly one of exact or prefix must be set"
 type AllowedAddress struct {
 	// Exact matches a single secret address in namespace/name form.
 	// +optional
+	// +kubebuilder:validation:MaxLength=507
 	Exact string `json:"exact,omitempty"`
 
 	// Prefix matches when the full address string namespace/name has this prefix (strings.HasPrefix).
 	// A trailing slash scopes to one namespace segment (e.g. team/ matches team/<any-name> but not team-evil/<name>).
 	// Without a trailing slash, the rune after the prefix must be '/' (e.g. team matches team/x but not team-evil/x).
 	// +optional
+	// +kubebuilder:validation:MaxLength=507
 	Prefix string `json:"prefix,omitempty"`
 }
 
