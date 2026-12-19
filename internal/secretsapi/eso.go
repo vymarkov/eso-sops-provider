@@ -5,9 +5,12 @@
 // client is a templated HTTP GET with headers plus result.jsonPath; behavior
 // does not vary by ESO minor version).
 //
+// The HTTP path is GET /v1/secrets/{namespace}/{name}, where remoteRef.key is the
+// combined address namespace/name and the client splits it on the first '/' for
+// the URL segments.
+//
 // SecretStore configuration (GetSecretMap-style):
-//   - URL template: GET https://<host>/v1/secrets/{{ .remoteRef.namespace }}/{{ .remoteRef.key }}/
-//     (or equivalent path where remoteRef.key is namespace/name split per your store)
+//   - URL: GET https://<host>/v1/secrets/{namespace}/{name} (segments from remoteRef.key).
 //   - remoteRef.key in cluster uses form namespace/templateName (address.Address).
 //   - result.jsonPath: "$.data" for the full map, or "$.data.<property>" per key.
 //

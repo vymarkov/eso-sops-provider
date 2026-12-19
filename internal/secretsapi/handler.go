@@ -121,10 +121,21 @@ func (h *handler) getSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	body, err := json.Marshal(resp)
+	if err != nil {
+		h.audit(principalStr, addrStr, "deny", http.StatusInternalServerError)
+		h.inc(http.StatusInternalServerError)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(body); err != nil {
+		return
+	}
 	h.audit(principalStr, addrStr, "allow", http.StatusOK)
 	h.inc(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (h *handler) finish(w http.ResponseWriter, principal, addrStr string, code int, decision string) {
