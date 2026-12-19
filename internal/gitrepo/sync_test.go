@@ -64,6 +64,50 @@ func TestSyncer_Sync_pathPrefix(t *testing.T) {
 	}
 }
 
+func TestNormalizePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", " ": "", ".": "", "./": "", "/": "", "./.": "",
+		"foo": "foo/", "foo/": "foo/", "/foo": "foo/", "./foo": "foo/", " ./foo/bar ": "foo/bar/",
+		"//foo//bar": "foo/bar/", "../foo": "foo/",
+	} {
+		if got := NormalizePath(in); got != want {
+			t.Errorf("NormalizePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSyncer_Sync_normalizedPaths(t *testing.T) {
+	bareURL, _ := initBareRepoFixture(t, map[string]string{
+		"secrets/a.yaml": "a",
+		"other/b.yaml":   "b",
+	})
+
+	for _, p := range []string{"secrets", "/secrets", "./secrets", "secrets/"} {
+		files, _, err := (&Syncer{}).Sync(context.Background(), SyncSpec{URL: bareURL, Branch: "main", Path: p})
+		if err != nil {
+			t.Fatalf("path %q: %v", p, err)
+		}
+		if len(files) != 1 || files["secrets/a.yaml"] == nil {
+			t.Fatalf("path %q: got %v", p, files)
+		}
+	}
+	for _, p := range []string{"", ".", "./", "/"} {
+		files, _, err := (&Syncer{}).Sync(context.Background(), SyncSpec{URL: bareURL, Branch: "main", Path: p})
+		if err != nil || len(files) != 2 {
+			t.Fatalf("path %q: files=%d err=%v, want whole tree", p, len(files), err)
+		}
+	}
+}
+
+func TestSyncer_Sync_pathMatchingNothingErrors(t *testing.T) {
+	bareURL, _ := initBareRepoFixture(t, map[string]string{"secrets/a.yaml": "a"})
+
+	_, _, err := (&Syncer{}).Sync(context.Background(), SyncSpec{URL: bareURL, Branch: "main", Path: "nope"})
+	if err == nil {
+		t.Fatal("want error when a non-empty path matches no files")
+	}
+}
+
 func TestSyncer_Sync_missingBranch(t *testing.T) {
 	bareURL, _ := initBareRepoFixture(t, map[string]string{"a.txt": "x"})
 

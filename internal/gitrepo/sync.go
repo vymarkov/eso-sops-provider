@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/go-git/go-git/v5"
@@ -23,6 +24,23 @@ type SyncSpec struct {
 	Path string
 	// AuthUsername is the HTTP basic auth user for the token (default x-access-token).
 	AuthUsername string
+}
+
+// NormalizePath turns a user-supplied SyncSpec.Path into a repo-relative directory
+// prefix with a trailing slash, or "" for the whole repository. It trims space,
+// strips leading "./" and "/", cleans ".." and duplicate separators, and treats
+// "", "." and "/" as no filter.
+func NormalizePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	// Clean against a virtual root so ".." cannot escape the repository.
+	p = strings.TrimPrefix(path.Clean("/"+p), "/")
+	if p == "" || p == "." {
+		return ""
+	}
+	return p + "/"
 }
 
 // Syncer performs shallow Git clones.
@@ -81,7 +99,7 @@ func (s *Syncer) Sync(ctx context.Context, spec SyncSpec) (files map[string][]by
 		return nil, "", fmt.Errorf("gitrepo: commit: %w", err)
 	}
 
-	prefix := spec.Path
+	prefix := NormalizePath(spec.Path)
 	files = make(map[string][]byte)
 	treeFiles, err := commit.Files()
 	if err != nil {
@@ -100,6 +118,10 @@ func (s *Syncer) Sync(ctx context.Context, spec SyncSpec) (files map[string][]by
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("gitrepo: walk files: %w", err)
+	}
+
+	if prefix != "" && len(files) == 0 {
+		return nil, "", fmt.Errorf("gitrepo: path %q matched no files at %s", spec.Path, rev)
 	}
 
 	return files, rev, nil

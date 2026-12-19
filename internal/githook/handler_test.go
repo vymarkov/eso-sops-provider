@@ -216,3 +216,20 @@ func TestHandler_standardWebhooks(t *testing.T) {
 		t.Fatalf("calls %d want 1", calls.Load())
 	}
 }
+func TestHandler_oversizedBody_413_noCallback(t *testing.T) {
+	srv, calls := testHandler(t, 50*time.Millisecond)
+	body := bytes.Repeat([]byte("a"), maxBodyBytes+1)
+
+	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
+		r.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status %d want 413", resp.StatusCode)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("OnValid called %d times, want 0", calls.Load())
+	}
+}

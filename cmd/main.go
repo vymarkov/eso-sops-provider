@@ -270,7 +270,8 @@ func main() {
 		AuthN: authn.Authenticator{Reviewer: &authn.K8sTokenReviewer{Client: kube}, Bearer: bearer},
 		AuthZ: authorizer,
 	})
-	secretsSrv := &http.Server{Addr: secretsAddr, Handler: secretsHandler, ReadHeaderTimeout: 10 * time.Second}
+	secretsSrv := &http.Server{Addr: secretsAddr, Handler: secretsHandler, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 	if !httpPlain {
 		if secretsCertDir == "" {
 			setupLog.Error(errors.New("--secrets-cert-dir is required"), "Secrets API needs TLS; use --http-plain for development only")
@@ -296,6 +297,9 @@ func main() {
 		Addr:              gitWebhookAddr,
 		Handler:           githook.NewHandler(githook.HandlerConfig{Lookup: registry.Lookup}),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	for name, srv := range map[string]*http.Server{"secrets-api": secretsSrv, "git-webhook": hookSrv} {
 		if err := mgr.Add(httpRunnable(name, srv, srv == secretsSrv && !httpPlain)); err != nil {

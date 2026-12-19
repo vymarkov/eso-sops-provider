@@ -9,12 +9,17 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 )
+
+// maxBodyBytes caps webhook request bodies (GitHub itself caps payloads at 25 MiB;
+// we only need the signature over a small push event).
+const maxBodyBytes = 1 << 20
 
 // Route holds webhook verification material and the refresh callback.
 type Route struct {
@@ -47,8 +52,8 @@ type handler struct {
 	lookup   func(pathID string) (Route, bool)
 	debounce time.Duration
 
-	mu       sync.Mutex
-	pending  map[string]*debounceState
+	mu      sync.Mutex
+	pending map[string]*debounceState
 }
 
 type debounceState struct {
@@ -63,8 +68,14 @@ func (h *handler) postHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}

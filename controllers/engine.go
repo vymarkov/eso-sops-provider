@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -68,10 +67,7 @@ func (l GitLoader) Load(ctx context.Context, in LoadInput) (map[address.Address]
 	if syncer == nil {
 		syncer = &gitrepo.Syncer{}
 	}
-	path := in.Spec.Path
-	if path != "" && !strings.HasSuffix(path, "/") {
-		path += "/"
-	}
+	path := gitrepo.NormalizePath(in.Spec.Path)
 	files, rev, err := syncer.Sync(ctx, gitrepo.SyncSpec{
 		URL: in.Spec.URL, Branch: in.Spec.Branch, Token: in.Token, Path: path,
 	})
