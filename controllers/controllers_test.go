@@ -97,6 +97,10 @@ func TestMain(m *testing.M) {
 		}
 	}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		if os.Getenv("CI") != "" || os.Getenv("REQUIRE_ENVTEST") != "" {
+			println("KUBEBUILDER_ASSETS not set and bin/k8s missing; run `make setup-envtest` (required in CI / make test)")
+			os.Exit(1)
+		}
 		println("KUBEBUILDER_ASSETS not set and bin/k8s missing; run `make setup-envtest`; skipping controllers tests")
 		os.Exit(0)
 	}
@@ -279,4 +283,24 @@ func TestAccessPolicyCompiledIntoAuthorizer(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "policy removed", func() bool { return !authzr.Allow(c, address.FromParts("a", "b"), "cluster/x") })
+}
+
+func TestAccessPolicyCELRejectsAmbiguousSelectors(t *testing.T) {
+	ctx := context.Background()
+	bad := []*esosopsv1alpha1.AccessPolicy{
+		{ObjectMeta: metav1.ObjectMeta{Name: "cel-bad-subject"}, Spec: esosopsv1alpha1.AccessPolicySpec{
+			Subjects:         []esosopsv1alpha1.AccessPolicySubject{{Namespace: "a", BearerClientID: "b"}},
+			AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Exact: "a/b"}},
+		}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "cel-bad-address"}, Spec: esosopsv1alpha1.AccessPolicySpec{
+			Subjects:         []esosopsv1alpha1.AccessPolicySubject{{BearerClientID: "b"}},
+			AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Exact: "a/b", Prefix: "a/"}},
+		}},
+	}
+	for _, p := range bad {
+		if err := k8s.Create(ctx, p); err == nil {
+			t.Errorf("%s: want API rejection", p.Name)
+			_ = k8s.Delete(ctx, p)
+		}
+	}
 }

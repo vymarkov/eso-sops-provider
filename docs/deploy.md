@@ -197,5 +197,14 @@ Create the referenced `Secret` objects before applying repository CRs.
 | `--secrets-namespace` | `secretsNamespace` or release namespace |
 | `--leader-elect` | `leaderElection.enabled` |
 
-High availability: set `replicaCount` &gt; 1 and `leaderElection.enabled: true`. HTTP servers
-(secrets API and Git webhook) run on every replica without leader election.
+High availability: **v0.1 supports `replicaCount: 1` only.** Do not run more than one
+replica with `leaderElection.enabled: true`: only the leader runs the controllers, so
+followers never sync, their `/readyz` never passes (the snapshot store stays empty) and
+a rolling update stalls because the new pod cannot become Ready or take the lease while
+the old pod holds it. Followers also add no HA, since failover is a cold start. Running
+several replicas with leader election off works (each replica syncs its own snapshot) but
+duplicates Git polls and force-sync patches and is not a tested configuration. Multi-replica
+support is future work.
+
+Notes: `removalPolicy: StopServingAfter` stops serving when the grace period ends, and
+ESO only sees the resulting 404 on the ExternalSecret's next `refreshInterval`.
