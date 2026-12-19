@@ -4,9 +4,11 @@ package sopssecret
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
+	"strings"
 	"time"
 
 	"filippo.io/age"
@@ -17,7 +19,6 @@ import (
 	yamlstore "github.com/getsops/sops/v3/stores/yaml"
 	"github.com/vymarkov/eso-sops-provider/internal/address"
 	"go.yaml.in/yaml/v3"
-	"golang.org/x/net/context"
 )
 
 const (
@@ -27,6 +28,10 @@ const (
 
 // ErrUnsupportedResource is returned when YAML is not a SopsSecret v1alpha3.
 var ErrUnsupportedResource = errors.New("unsupported apiVersion or kind")
+
+// ErrNotEncrypted is returned for a SopsSecret without SOPS metadata: a plaintext
+// commit is refused instead of being served.
+var ErrNotEncrypted = errors.New("SopsSecret is not SOPS-encrypted")
 
 // ErrDuplicateAddress is returned when LoadTree indexes the same namespace/name twice.
 var ErrDuplicateAddress = errors.New("duplicate secret template address")
@@ -65,27 +70,52 @@ func LoadDecrypted(yamlBytes []byte, identities []age.Identity) ([]Template, err
 		return nil, fmt.Errorf("%w: apiVersion=%q kind=%q", ErrUnsupportedResource, peekAPIVersion(yamlBytes), peekKind(yamlBytes))
 	}
 
-	plain, err := decryptIfNeeded(yamlBytes, identities)
+	if !hasSopsMetadata(yamlBytes) {
+		return nil, ErrNotEncrypted
+	}
+	plain, err := decryptYAML(yamlBytes, identities)
 	if err != nil {
 		return nil, err
 	}
 	return templatesFromYAML(plain)
 }
 
-// LoadTree decrypts SopsSecret files under paths and indexes them by address.
-// Non-matching YAML documents are skipped. On any decrypt error, returns nil map and an error.
+// FileErrors maps a repo-relative path to why that file could not be loaded.
+// LoadTree returns it alongside the templates of every file that did load.
+type FileErrors map[string]error
+
+func (e FileErrors) Error() string {
+	paths := make([]string, 0, len(e))
+	for p := range e {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	msgs := make([]string, 0, len(paths))
+	for _, p := range paths {
+		msgs = append(msgs, p+": "+e[p].Error())
+	}
+	return fmt.Sprintf("%d file(s) failed: %s", len(e), strings.Join(msgs, "; "))
+}
+
+// LoadTree decrypts SopsSecret files and indexes their templates by address.
+// Non-SopsSecret YAML is skipped. A file that fails to decrypt or parse is left
+// out and reported in a FileErrors error; the other files are still returned,
+// with src naming the file each address came from. A duplicate address is a
+// hard error (nil maps).
 func LoadTree(
 	files map[string][]byte,
 	identities []age.Identity,
 	namespaceFilter *string,
-) (map[address.Address]map[string][]byte, error) {
+) (out map[address.Address]map[string][]byte, src map[address.Address]string, err error) {
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 
-	out := make(map[address.Address]map[string][]byte)
+	out = make(map[address.Address]map[string][]byte)
+	src = make(map[address.Address]string)
+	failed := FileErrors{}
 	for _, path := range paths {
 		raw := files[path]
 		if !isSopsSecretResource(raw) {
@@ -93,7 +123,8 @@ func LoadTree(
 		}
 		templates, err := LoadDecrypted(raw, identities)
 		if err != nil {
-			return map[address.Address]map[string][]byte{}, err
+			failed[path] = err
+			continue
 		}
 		for _, tmpl := range templates {
 			if namespaceFilter != nil && tmpl.Namespace != *namespaceFilter {
@@ -101,17 +132,16 @@ func LoadTree(
 			}
 			addr := address.FromParts(tmpl.Namespace, tmpl.Name)
 			if _, exists := out[addr]; exists {
-				return map[address.Address]map[string][]byte{}, fmt.Errorf(
-					"%w: %s/%s",
-					ErrDuplicateAddress,
-					addr.Namespace,
-					addr.Name,
-				)
+				return nil, nil, fmt.Errorf("%w: %s/%s", ErrDuplicateAddress, addr.Namespace, addr.Name)
 			}
 			out[addr] = tmpl.Data
+			src[addr] = path
 		}
 	}
-	return out, nil
+	if len(failed) > 0 {
+		return out, src, failed
+	}
+	return out, src, nil
 }
 
 func templatesFromYAML(plain []byte) ([]Template, error) {
@@ -162,13 +192,6 @@ func peekKind(yamlBytes []byte) string {
 	}
 	_ = yaml.Unmarshal(yamlBytes, &head)
 	return head.Kind
-}
-
-func decryptIfNeeded(yamlBytes []byte, identities []age.Identity) ([]byte, error) {
-	if !hasSopsMetadata(yamlBytes) {
-		return yamlBytes, nil
-	}
-	return decryptYAML(yamlBytes, identities)
 }
 
 func hasSopsMetadata(yamlBytes []byte) bool {

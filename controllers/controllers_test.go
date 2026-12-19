@@ -5,6 +5,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -59,18 +60,16 @@ type fakeLoader struct {
 	calls   int
 }
 
-func (f *fakeLoader) Load(_ context.Context, _ LoadInput) (map[address.Address]map[string][]byte, string, error) {
+func (f *fakeLoader) Load(_ context.Context, _ LoadInput) (LoadResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
 	if f.err != nil {
-		return nil, "", f.err
+		return LoadResult{}, f.err
 	}
 	out := map[address.Address]map[string][]byte{}
-	for a, d := range f.secrets {
-		out[a] = d
-	}
-	return out, "rev1", nil
+	maps.Copy(out, f.secrets)
+	return LoadResult{Secrets: out, Rev: "rev1"}, nil
 }
 
 func (f *fakeLoader) set(err error) {
@@ -93,7 +92,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		if dirs, _ := filepath.Glob(filepath.Join("..", "bin", "k8s", "*")); len(dirs) > 0 {
 			abs, _ := filepath.Abs(dirs[0])
-			os.Setenv("KUBEBUILDER_ASSETS", abs)
+			_ = os.Setenv("KUBEBUILDER_ASSETS", abs)
 		}
 	}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {

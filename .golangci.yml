@@ -56,6 +56,15 @@ linters:
           - dupl
           - lll
         path: internal/*
+      - linters:
+          - goconst
+          - unparam
+          - lll
+          - dupl
+        path: _test\.go
+      - linters:
+          - lll
+        source: "^// \\+kubebuilder:"
     paths:
       - third_party$
       - builtin$

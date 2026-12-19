@@ -5,6 +5,7 @@ metadata:
   name: e2e-repo
 spec:
   url: http://git-server.e2e-git.svc/cgi-bin/git.cgi/repo.git
+  allowInsecureHTTP: true   # in-cluster test Git server without TLS
   branch: main
   path: clusters/e2e
   gitTokenSecretRef: {name: e2e-git-token, key: token}

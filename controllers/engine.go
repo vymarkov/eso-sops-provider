@@ -8,8 +8,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -49,9 +50,19 @@ type LoadInput struct {
 	NSFilter *string
 }
 
-// Loader syncs a repository and returns decrypted secrets (test seam).
+// LoadResult is one loaded repository revision.
+type LoadResult struct {
+	Secrets map[address.Address]map[string][]byte
+	// Sources names the file each address came from (used to keep the last good
+	// version of a file that later fails to load).
+	Sources map[address.Address]string
+	Rev     string
+}
+
+// Loader syncs a repository and returns decrypted secrets (test seam). A
+// sopssecret.FileErrors error comes with a usable partial result.
 type Loader interface {
-	Load(ctx context.Context, in LoadInput) (map[address.Address]map[string][]byte, string, error)
+	Load(ctx context.Context, in LoadInput) (LoadResult, error)
 }
 
 // GitLoader is the production Loader: Git sync followed by SOPS decryption.
@@ -62,7 +73,7 @@ type GitLoader struct {
 }
 
 // Load implements Loader.
-func (l GitLoader) Load(ctx context.Context, in LoadInput) (map[address.Address]map[string][]byte, string, error) {
+func (l GitLoader) Load(ctx context.Context, in LoadInput) (LoadResult, error) {
 	syncer := l.Syncer
 	if syncer == nil {
 		syncer = &gitrepo.Syncer{}
@@ -72,17 +83,14 @@ func (l GitLoader) Load(ctx context.Context, in LoadInput) (map[address.Address]
 		URL: in.Spec.URL, Branch: in.Spec.Branch, Token: in.Token, Path: path,
 	})
 	if err != nil {
-		return nil, "", err
+		return LoadResult{}, err
 	}
 	ids, err := age.ParseIdentities(bytes.NewReader(in.AgeKeys))
 	if err != nil {
-		return nil, "", fmt.Errorf("parse age identities: %w", err)
+		return LoadResult{}, fmt.Errorf("parse age identities: %w", err)
 	}
-	secrets, err := sopssecret.LoadTree(files, ids, in.NSFilter)
-	if err != nil {
-		return nil, "", err
-	}
-	return secrets, rev, nil
+	secrets, src, err := sopssecret.LoadTree(files, ids, in.NSFilter)
+	return LoadResult{Secrets: secrets, Sources: src, Rev: rev}, err
 }
 
 // Annotator refreshes ExternalSecrets for changed addresses (forcesync.Annotator satisfies it).
@@ -101,11 +109,15 @@ type engine struct {
 
 	mu      sync.Mutex
 	applied map[string]map[address.Address]string // repoID -> addr -> content hash
+	// lastGood keeps, per repo, the templates of each file from its last good load,
+	// so a file that breaks keeps serving its previous version.
+	lastGood map[string]map[string]map[address.Address]map[string][]byte // repoID -> path -> addr -> data
 }
 
 func newEngine(c client.Client, l Loader, s *snapshot.Store, r *WebhookRegistry, a Annotator) *engine {
 	return &engine{client: c, loader: l, store: s, registry: r, annotator: a, now: time.Now,
-		applied: map[string]map[address.Address]string{}}
+		applied:  map[string]map[address.Address]string{},
+		lastGood: map[string]map[string]map[address.Address]map[string][]byte{}}
 }
 
 // target describes one repository CR for the shared reconcile pipeline.
@@ -133,6 +145,7 @@ func (e *engine) finalizeDelete(ctx context.Context, t target) error {
 		prior[a] = struct{}{}
 	}
 	delete(e.applied, t.repoID)
+	delete(e.lastGood, t.repoID)
 	e.mu.Unlock()
 	// StopServing: addresses vanish now, so make ESO re-fetch and observe the 404.
 	// Retain keeps serving, and StopServingAfter is still inside its grace period
@@ -174,12 +187,14 @@ func (e *engine) sync(ctx context.Context, t target) (time.Duration, error) {
 		e.registry.Remove(t.repoID)
 	}
 
-	secrets, rev, err := e.loader.Load(ctx, LoadInput{
+	res, err := e.loader.Load(ctx, LoadInput{
 		Spec: *t.spec, Token: token, AgeKeys: []byte(ageKeys), NSFilter: t.nsFilter,
 	})
-	if err != nil {
+	var fileErrs sopssecret.FileErrors
+	if err != nil && !errors.As(err, &fileErrs) {
 		return poll, e.fail(ctx, t, err)
 	}
+	secrets, rev := e.keepLastGood(t.repoID, res, fileErrs), res.Rev
 	if t.nsFilter != nil {
 		// Defence in depth: a namespaced repo never serves other namespaces.
 		for addr := range secrets {
@@ -202,10 +217,49 @@ func (e *engine) sync(ctx context.Context, t target) (time.Duration, error) {
 		}
 	}
 
+	if len(fileErrs) > 0 {
+		// Serving the good files plus the last good version of the broken ones.
+		return poll, e.fail(ctx, t, fileErrs)
+	}
 	t.status.Ready = true
 	t.status.LastSyncError = ""
 	t.status.LastSyncTime = metav1.NewTime(e.now())
 	return poll, e.client.Status().Update(ctx, t.obj)
+}
+
+// keepLastGood records each loaded file as last good and adds back the last
+// good templates of files that failed this time. An address now served by
+// another file wins over the stale copy.
+func (e *engine) keepLastGood(
+	repoID string, res LoadResult, failed sopssecret.FileErrors,
+) map[address.Address]map[string][]byte {
+	secrets := res.Secrets
+	if secrets == nil {
+		secrets = map[address.Address]map[string][]byte{}
+	}
+	byFile := map[string]map[address.Address]map[string][]byte{}
+	for a, d := range secrets {
+		p := res.Sources[a]
+		if byFile[p] == nil {
+			byFile[p] = map[address.Address]map[string][]byte{}
+		}
+		byFile[p][a] = d
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	prev := e.lastGood[repoID]
+	for p := range failed {
+		for a, d := range prev[p] {
+			if _, taken := secrets[a]; !taken {
+				secrets[a] = d
+			}
+		}
+		if old, ok := prev[p]; ok {
+			byFile[p] = old
+		}
+	}
+	e.lastGood[repoID] = byFile
+	return secrets
 }
 
 // fail records the error in status (keeping last-good snapshot) and returns the sync error
@@ -219,7 +273,9 @@ func (e *engine) fail(ctx context.Context, t target, cause error) error {
 	return cause
 }
 
-func (e *engine) secretValue(ctx context.Context, ns string, ref esosopsv1alpha1.SecretKeyRef, defKey string) (string, error) {
+func (e *engine) secretValue(
+	ctx context.Context, ns string, ref esosopsv1alpha1.SecretKeyRef, defKey string,
+) (string, error) {
 	key := ref.Key
 	if key == "" {
 		key = defKey
@@ -265,10 +321,10 @@ func hashData(d map[string][]byte) string {
 	for k := range d {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	h := sha256.New()
 	for _, k := range keys {
-		fmt.Fprintf(h, "%d:%s=%d:", len(k), k, len(d[k]))
+		_, _ = fmt.Fprintf(h, "%d:%s=%d:", len(k), k, len(d[k]))
 		h.Write(d[k])
 	}
 	return hex.EncodeToString(h.Sum(nil))

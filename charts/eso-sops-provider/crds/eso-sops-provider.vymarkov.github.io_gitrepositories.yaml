@@ -108,7 +108,8 @@ spec:
                 - Retain
                 type: string
               url:
-                description: URL is the HTTPS Git remote URL.
+                description: URL is the HTTPS Git remote URL (http:// only on a ClusterGitRepository
+                  with allowInsecureHTTP).
                 minLength: 1
                 type: string
               webhook:
@@ -145,6 +146,9 @@ spec:
             - gitTokenSecretRef
             - url
             type: object
+            x-kubernetes-validations:
+            - message: url must start with https://
+              rule: self.url.startsWith('https://')
           status:
             description: GitRepositoryStatus defines the observed state of GitRepository.
             properties:

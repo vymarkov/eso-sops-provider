@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -73,8 +74,9 @@ func giteaHexSig(secret string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func standardWebhookSig(secret string, body []byte) string {
+func standardWebhookSig(secret, id, ts string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(id + "." + ts + "."))
 	_, _ = mac.Write(body)
 	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
@@ -87,9 +89,7 @@ func TestHandler_validHub256_triggersRefreshOnceOnBurst(t *testing.T) {
 	var wg sync.WaitGroup
 	var badStatus atomic.Int32
 	for range burst {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			req, err := http.NewRequest(http.MethodPost, srv.URL+"/hooks/"+testPathID, bytes.NewReader(body))
 			if err != nil {
 				badStatus.Add(1)
@@ -102,11 +102,11 @@ func TestHandler_validHub256_triggersRefreshOnceOnBurst(t *testing.T) {
 				return
 			}
 			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
 				badStatus.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if badStatus.Load() != 0 {
@@ -130,7 +130,7 @@ func TestHandler_invalidSignature_noCallback(t *testing.T) {
 	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
 		r.Header.Set("X-Hub-Signature-256", hub256Sig("wrong-secret", body))
 	})
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status %d want 401", resp.StatusCode)
 	}
@@ -144,7 +144,7 @@ func TestHandler_invalidSignature_noCallback(t *testing.T) {
 func TestHandler_missingSignature_noCallback(t *testing.T) {
 	srv, calls := testHandler(t, 50*time.Millisecond)
 	resp := postHook(t, srv, testPathID, []byte("{}"), nil)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status %d want 401", resp.StatusCode)
 	}
@@ -160,7 +160,7 @@ func TestHandler_unknownPathID_404(t *testing.T) {
 	resp := postHook(t, srv, "missing-id", body, func(r *http.Request) {
 		r.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
 	})
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status %d want 404", resp.StatusCode)
 	}
@@ -175,7 +175,7 @@ func TestHandler_giteaSignature(t *testing.T) {
 	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
 		r.Header.Set("X-Gitea-Signature", giteaHexSig(testSecret, body))
 	})
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d want 200", resp.StatusCode)
 	}
@@ -191,7 +191,7 @@ func TestHandler_gitlabToken(t *testing.T) {
 	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
 		r.Header.Set("X-Gitlab-Token", testSecret)
 	})
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d want 200", resp.StatusCode)
 	}
@@ -205,9 +205,12 @@ func TestHandler_standardWebhooks(t *testing.T) {
 	srv, calls := testHandler(t, 50*time.Millisecond)
 	body := []byte(`{"event":"push"}`)
 	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
-		r.Header.Set("Webhook-Signature", standardWebhookSig(testSecret, body))
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		r.Header.Set("Webhook-Id", "msg_1")
+		r.Header.Set("Webhook-Timestamp", ts)
+		r.Header.Set("Webhook-Signature", "v1,bm90LWl0 "+standardWebhookSig(testSecret, "msg_1", ts, body))
 	})
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d want 200", resp.StatusCode)
 	}
@@ -223,7 +226,7 @@ func TestHandler_oversizedBody_413_noCallback(t *testing.T) {
 	resp := postHook(t, srv, testPathID, body, func(r *http.Request) {
 		r.Header.Set("X-Hub-Signature-256", hub256Sig(testSecret, body))
 	})
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d want 413", resp.StatusCode)
 	}
@@ -231,5 +234,23 @@ func TestHandler_oversizedBody_413_noCallback(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if calls.Load() != 0 {
 		t.Fatalf("OnValid called %d times, want 0", calls.Load())
+	}
+}
+
+// Vector from the Standard Webhooks / Svix documentation.
+func TestVerifyStandardWebhook_specVector(t *testing.T) {
+	secret := []byte("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")
+	body := []byte(`{"test": 2432232314}`)
+	const id, ts = "msg_p5jXN8AQM9LWM0D4loKWxJek", "1614265330"
+	const sig = "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+	at := time.Unix(1614265330, 0)
+	if !verifyStandardWebhook(secret, body, id, ts, sig, at) {
+		t.Fatal("spec vector should verify")
+	}
+	if verifyStandardWebhook(secret, body, id, ts, sig, at.Add(10*time.Minute)) {
+		t.Fatal("stale timestamp must be rejected")
+	}
+	if verifyStandardWebhook(secret, []byte(`{"test": 1}`), id, ts, sig, at) {
+		t.Fatal("tampered body must be rejected")
 	}
 }

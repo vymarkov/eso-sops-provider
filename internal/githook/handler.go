@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,8 +72,7 @@ func (h *handler) postHook(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
 			return
 		}
@@ -80,7 +80,7 @@ func (h *handler) postHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !verifySignature(route.Secret, body, r.Header) {
+	if !verifySignature(route.Secret, body, r.Header, time.Now()) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -113,7 +113,7 @@ func (h *handler) scheduleRefresh(pathID string, onValid func(string)) {
 	h.pending[pathID] = st
 }
 
-func verifySignature(secret, body []byte, hdr http.Header) bool {
+func verifySignature(secret, body []byte, hdr http.Header, now time.Time) bool {
 	if len(secret) == 0 {
 		return false
 	}
@@ -131,7 +131,7 @@ func verifySignature(secret, body []byte, hdr http.Header) bool {
 		return subtle.ConstantTimeCompare([]byte(v), secret) == 1
 	}
 	if v := hdr.Get("Webhook-Signature"); v != "" {
-		return verifyStandardWebhook(secret, body, v)
+		return verifyStandardWebhook(secret, body, hdr.Get("Webhook-Id"), hdr.Get("Webhook-Timestamp"), v, now)
 	}
 	return false
 }
@@ -151,15 +151,41 @@ func verifyHexHMAC(secret, body []byte, wantHex string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(wantHex)) == 1
 }
 
-func verifyStandardWebhook(secret, body []byte, headerVal string) bool {
-	parts := strings.SplitN(headerVal, ",", 2)
-	if len(parts) != 2 || parts[0] != "v1" {
+// standardWebhookTolerance bounds the age of a Standard Webhooks timestamp (replay window).
+const standardWebhookTolerance = 5 * time.Minute
+
+// verifyStandardWebhook checks a Standard Webhooks signature (GitLab signing tokens):
+// HMAC-SHA256 over "{id}.{timestamp}.{body}" keyed by the base64 secret after "whsec_",
+// with any of the space-separated "v1,<base64>" signatures accepted.
+func verifyStandardWebhook(secret, body []byte, id, timestamp, headerVal string, now time.Time) bool {
+	if id == "" || timestamp == "" {
 		return false
 	}
-	mac := hmac.New(sha256.New, secret)
+	ts, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil {
+		return false
+	}
+	if d := now.Sub(time.Unix(ts, 0)); d > standardWebhookTolerance || d < -standardWebhookTolerance {
+		return false
+	}
+	key := secret
+	if s, ok := strings.CutPrefix(string(secret), "whsec_"); ok {
+		key, err = base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return false
+		}
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(id + "." + timestamp + "."))
 	_, _ = mac.Write(body)
-	got := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	return subtle.ConstantTimeCompare([]byte(got), []byte(parts[1])) == 1
+	want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	for sig := range strings.FieldsSeq(headerVal) {
+		v, b64, ok := strings.Cut(sig, ",")
+		if ok && v == "v1" && subtle.ConstantTimeCompare([]byte(b64), []byte(want)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func hmacSHA256Hex(secret, body []byte) string {

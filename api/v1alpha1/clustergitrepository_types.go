@@ -29,8 +29,14 @@ func SetClusterGitRepositoryDefaults(repo *ClusterGitRepository) {
 }
 
 // ClusterGitRepositorySpec defines the desired state of a cluster-scoped Git repository source.
+// +kubebuilder:validation:XValidation:rule="self.url.startsWith('https://') || (has(self.allowInsecureHTTP) && self.allowInsecureHTTP && self.url.startsWith('http://'))",message="url must start with https:// (http:// only with allowInsecureHTTP: true)"
 type ClusterGitRepositorySpec struct {
 	GitRepositoryCommonSpec `json:",inline"`
+
+	// AllowInsecureHTTP permits an http:// url, which sends the Git token in clear text.
+	// For tests and trusted in-cluster Git servers only (default false).
+	// +optional
+	AllowInsecureHTTP bool `json:"allowInsecureHTTP,omitempty"`
 
 	// AllowOwnNamespace permits TokenReview clients to read secrets in their own namespace
 	// from this cluster repository without an AccessPolicy (default false).

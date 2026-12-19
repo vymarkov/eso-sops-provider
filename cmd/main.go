@@ -274,10 +274,12 @@ func main() {
 		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 	if !httpPlain {
 		if secretsCertDir == "" {
-			setupLog.Error(errors.New("--secrets-cert-dir is required"), "Secrets API needs TLS; use --http-plain for development only")
+			setupLog.Error(errors.New("--secrets-cert-dir is required"),
+				"Secrets API needs TLS; use --http-plain for development only")
 			os.Exit(1)
 		}
-		cw, err := certwatcher.New(filepath.Join(secretsCertDir, secretsCertName), filepath.Join(secretsCertDir, secretsCertKey))
+		cw, err := certwatcher.New(
+			filepath.Join(secretsCertDir, secretsCertName), filepath.Join(secretsCertDir, secretsCertKey))
 		if err != nil {
 			setupLog.Error(err, "Failed to load secrets API certificate")
 			os.Exit(1)

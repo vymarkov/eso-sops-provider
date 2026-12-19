@@ -63,6 +63,11 @@ spec:
                 required:
                 - name
                 type: object
+              allowInsecureHTTP:
+                description: |-
+                  AllowInsecureHTTP permits an http:// url, which sends the Git token in clear text.
+                  For tests and trusted in-cluster Git servers only (default false).
+                type: boolean
               allowOwnNamespace:
                 default: false
                 description: |-
@@ -114,7 +119,8 @@ spec:
                 - Retain
                 type: string
               url:
-                description: URL is the HTTPS Git remote URL.
+                description: URL is the HTTPS Git remote URL (http:// only on a ClusterGitRepository
+                  with allowInsecureHTTP).
                 minLength: 1
                 type: string
               webhook:
@@ -151,6 +157,11 @@ spec:
             - gitTokenSecretRef
             - url
             type: object
+            x-kubernetes-validations:
+            - message: 'url must start with https:// (http:// only with allowInsecureHTTP:
+                true)'
+              rule: self.url.startsWith('https://') || (has(self.allowInsecureHTTP)
+                && self.allowInsecureHTTP && self.url.startsWith('http://'))
           status:
             description: ClusterGitRepositoryStatus defines the observed state of
               ClusterGitRepository.

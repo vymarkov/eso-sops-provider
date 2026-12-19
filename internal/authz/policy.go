@@ -5,6 +5,7 @@ package authz
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 
@@ -87,9 +88,7 @@ func (a *Authorizer) SetPolicies(policies []esosopsv1alpha1.AccessPolicy) error 
 // account may read its own namespace from a repo whose entry is true, without an AccessPolicy.
 func (a *Authorizer) SetOwnNamespaceRepos(repos map[string]bool) {
 	cp := make(map[string]bool, len(repos))
-	for k, v := range repos {
-		cp[k] = v
-	}
+	maps.Copy(cp, repos)
 	a.mu.Lock()
 	a.ownNS = cp
 	a.mu.Unlock()
@@ -198,6 +197,27 @@ func (a *Authorizer) Allow(principal authn.Principal, addr address.Address, repo
 	}
 	if sa, ok := principal.(authn.ServiceAccount); ok && a.ownNS[repoID] && addr.Namespace == sa.Namespace {
 		return true
+	}
+	return false
+}
+
+// MayRead reports whether principal could read addr from at least one repository.
+// The secrets API uses it before revealing that an address is missing or in
+// conflict, so a client cannot probe which addresses exist in other namespaces.
+func (a *Authorizer) MayRead(principal authn.Principal, addr address.Address) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, p := range a.policies {
+		if policyMatchesPrincipal(p, principal) && policyMatchesAddress(p, addr) {
+			return true
+		}
+	}
+	if sa, ok := principal.(authn.ServiceAccount); ok && addr.Namespace == sa.Namespace {
+		for _, allow := range a.ownNS {
+			if allow {
+				return true
+			}
+		}
 	}
 	return false
 }

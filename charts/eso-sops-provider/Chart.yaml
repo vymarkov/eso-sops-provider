@@ -3,4 +3,4 @@ name: eso-sops-provider
 description: ESO webhook provider that serves SOPS-decrypted SopsSecret templates from Git
 type: application
 version: 0.1.1
-appVersion: "0.1.0"
+appVersion: "v0.1.0"

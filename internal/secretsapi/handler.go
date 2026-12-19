@@ -100,6 +100,11 @@ func (h *handler) getSecret(w http.ResponseWriter, r *http.Request) {
 	data, repoID, err := h.store.GetClaim(addr)
 	if err != nil {
 		code := storeErrorStatus(err)
+		// Missing or conflicting addresses look the same as forbidden ones to a
+		// client that may not read them (no probing of other namespaces).
+		if code != http.StatusServiceUnavailable && !h.authZ.MayRead(principal, addr) {
+			code = http.StatusForbidden
+		}
 		h.audit(principalStr, addrStr, "deny", code)
 		h.inc(code)
 		http.Error(w, http.StatusText(code), code)

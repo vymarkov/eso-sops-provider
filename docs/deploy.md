@@ -117,6 +117,24 @@ Wait for:
 
 Then point ESO `SecretStore` / `ClusterSecretStore` webhook URLs at the secrets Service.
 
+## Repository and API rules
+
+- **HTTPS only.** `spec.url` must start with `https://`. A `ClusterGitRepository` may use
+  `http://` only with `allowInsecureHTTP: true` (the Git token then travels in clear text;
+  meant for tests and trusted in-cluster Git servers). A namespaced `GitRepository` never can.
+- **Encrypted files only.** A `SopsSecret` file without SOPS metadata is refused, not served,
+  so a plaintext commit shows up as a sync error.
+- **A broken file keeps its last good version.** If a file fails to decrypt or parse, the other
+  files of the commit are still applied and the broken one keeps serving what it served before.
+  The repository reports `status.ready: false` with the failed paths in `lastSyncError`. A file
+  that never loaded successfully is simply not served.
+- **No probing.** A client that may not read an address gets 403 whether the address exists or
+  not; 404 and 409 are only returned to clients allowed to read that address.
+- **Webhook signatures.** `X-Hub-Signature-256` (GitHub, Gitea), `X-Gitea-Signature` and
+  `X-Forgejo-Signature` (hex HMAC-SHA256), `X-Gitlab-Token`, and Standard Webhooks
+  (`webhook-id`, `webhook-timestamp` within 5 minutes, `webhook-signature: v1,<base64>`; a
+  `whsec_` secret is base64-decoded), as sent by GitLab signing tokens.
+
 ## ESO SecretStore (webhook provider)
 
 Use the cluster-internal secrets Service DNS name and TLS (or HTTP only when `httpPlain` is set).

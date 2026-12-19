@@ -95,7 +95,7 @@ spec:
 	}
 }
 
-func TestLoadTreeDecryptFailureReturnsNoPartialMap(t *testing.T) {
+func TestLoadTreeDecryptFailureKeepsOtherFiles(t *testing.T) {
 	t.Parallel()
 
 	goodIdentity := mustGenerateAgeIdentity(t)
@@ -119,15 +119,17 @@ spec:
 	badRecipient := badIdentity.Recipient().String()
 	badEncrypted := encryptTestYAML(t, goodPlain, []age.Identity{badIdentity}, badRecipient)
 
-	tree, err := LoadTree(map[string][]byte{
+	tree, src, err := LoadTree(map[string][]byte{
 		"a.yaml": goodEncrypted,
 		"b.yaml": badEncrypted,
 	}, goodIDs, nil)
-	if err == nil {
-		t.Fatal("LoadTree: want error")
+	var fe FileErrors
+	if !errors.As(err, &fe) || len(fe) != 1 || fe["b.yaml"] == nil {
+		t.Fatalf("LoadTree err = %v, want FileErrors for b.yaml only", err)
 	}
-	if len(tree) != 0 {
-		t.Fatalf("LoadTree map = %#v, want empty on failure", tree)
+	addr := address.FromParts("ns", "ok")
+	if string(tree[addr]["k"]) != "v" || src[addr] != "a.yaml" {
+		t.Fatalf("good file lost: tree=%v src=%v", tree, src)
 	}
 }
 
@@ -153,7 +155,7 @@ spec:
 		return encryptTestYAML(t, plain, ids, recipient)
 	}
 
-	tree, err := LoadTree(map[string][]byte{
+	tree, _, err := LoadTree(map[string][]byte{
 		"a.yaml": mk("cr-a", "shared"),
 		"b.yaml": mk("cr-b", "shared"),
 	}, ids, nil)
@@ -188,7 +190,7 @@ spec:
 	}
 
 	wantNS := "target"
-	tree, err := LoadTree(map[string][]byte{
+	tree, _, err := LoadTree(map[string][]byte{
 		"keep.yaml": mk(wantNS, "one"),
 		"drop.yaml": mk("other", "two"),
 	}, ids, &wantNS)
@@ -208,7 +210,7 @@ func TestLoadTreeSkipsNonSopsSecretYAML(t *testing.T) {
 	t.Parallel()
 
 	identity := mustGenerateAgeIdentity(t)
-	tree, err := LoadTree(map[string][]byte{
+	tree, _, err := LoadTree(map[string][]byte{
 		"readme.yaml": []byte(`apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -228,7 +230,7 @@ data:
 
 func mustGenerateAgeIdentity(t *testing.T) *age.X25519Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // SOPS age recipients are X25519
 	if err != nil {
 		t.Fatalf("GenerateX25519Identity: %v", err)
 	}

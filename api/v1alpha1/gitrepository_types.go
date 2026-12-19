@@ -29,6 +29,7 @@ func SetGitRepositoryDefaults(repo *GitRepository) {
 }
 
 // GitRepositorySpec defines the desired state of a namespaced Git repository source.
+// +kubebuilder:validation:XValidation:rule="self.url.startsWith('https://')",message="url must start with https://"
 type GitRepositorySpec struct {
 	GitRepositoryCommonSpec `json:",inline"`
 }

@@ -61,7 +61,7 @@ func (s *Syncer) Sync(ctx context.Context, spec SyncSpec) (files map[string][]by
 	if err != nil {
 		return nil, "", fmt.Errorf("gitrepo: temp dir: %w", err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	user := spec.AuthUsername
 	if user == "" {
@@ -128,7 +128,7 @@ func (s *Syncer) Sync(ctx context.Context, spec SyncSpec) (files map[string][]by
 }
 
 func readBlob(f *object.File) ([]byte, error) {
-	r, err := f.Blob.Reader()
+	r, err := f.Reader()
 	if err != nil {
 		return nil, err
 	}

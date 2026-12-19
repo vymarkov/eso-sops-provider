@@ -116,7 +116,7 @@ func TestGetSecret200(t *testing.T) {
 	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, secretAddress))
 
 	resp := getSecret(t, srv, "apps", "db", testToken)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -142,7 +142,7 @@ func TestGetSecret401MissingAuth(t *testing.T) {
 	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, secretAddress))
 
 	resp := getSecret(t, srv, "apps", "db", "")
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
@@ -163,7 +163,7 @@ func TestGetSecret401ColdStartBeforeAuthZ(t *testing.T) {
 	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, secretAddress))
 
 	resp := getSecret(t, srv, "apps", "db", "")
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated cold start status = %d, want 401", resp.StatusCode)
@@ -181,7 +181,7 @@ func TestGetSecret503NotReady(t *testing.T) {
 	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, secretAddress))
 
 	resp := getSecret(t, srv, "apps", "db", testToken)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", resp.StatusCode)
@@ -193,15 +193,31 @@ func TestGetSecret404NotFound(t *testing.T) {
 	t.Parallel()
 
 	store := seedReadyStore(t, map[string][]byte{"k": []byte("v")})
-	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, "apps/other"))
+	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, "apps/missing"))
 
 	resp := getSecret(t, srv, "apps", "missing", testToken)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
 	assertNoSecretInAudit(t, logBuf)
+}
+
+// A client without rights to an address gets 403 whether it exists or not.
+func TestGetSecret403NoProbingOfMissingAddresses(t *testing.T) {
+	t.Parallel()
+
+	store := seedReadyStore(t, map[string][]byte{"k": []byte("v")})
+	srv, _ := testHandler(t, store, allowPolicy(testClientID, "apps/other"))
+
+	for _, name := range []string{"db", "missing"} {
+		resp := getSecret(t, srv, "apps", name, testToken)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("apps/%s: status = %d, want 403", name, resp.StatusCode)
+		}
+	}
 }
 
 func TestGetSecret409Conflict(t *testing.T) {
@@ -216,7 +232,7 @@ func TestGetSecret409Conflict(t *testing.T) {
 	srv, logBuf := testHandler(t, s, allowPolicy(testClientID, secretAddress))
 
 	resp := getSecret(t, srv, "apps", "db", testToken)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", resp.StatusCode)
@@ -231,7 +247,7 @@ func TestGetSecret403Denied(t *testing.T) {
 	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, "other/ns"))
 
 	resp := getSecret(t, srv, "apps", "db", testToken)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusForbidden {
 		body, _ := io.ReadAll(resp.Body)
@@ -250,7 +266,7 @@ func TestGetSecret401InvalidToken(t *testing.T) {
 	srv, logBuf := testHandler(t, store, allowPolicy(testClientID, secretAddress))
 
 	resp := getSecret(t, srv, "apps", "db", "wrong-token")
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
@@ -279,7 +295,7 @@ func TestMetricsIncrementByStatusCode(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resp := getSecret(t, srv, "apps", "db", testToken)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}

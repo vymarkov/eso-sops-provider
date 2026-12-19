@@ -66,7 +66,7 @@ type WebhookSpec struct {
 
 // GitRepositoryCommonSpec is shared by cluster- and namespaced Git repository CRs.
 type GitRepositoryCommonSpec struct {
-	// URL is the HTTPS Git remote URL.
+	// URL is the HTTPS Git remote URL (http:// only on a ClusterGitRepository with allowInsecureHTTP).
 	// +kubebuilder:validation:MinLength=1
 	URL string `json:"url"`
 

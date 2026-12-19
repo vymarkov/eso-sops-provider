@@ -178,3 +178,20 @@ func crdSpecProperty(t *testing.T, crdFile, field string) apiextensionsv1.JSONSc
 	}
 	return prop
 }
+
+func TestRepositoryCRDs_requireHTTPS(t *testing.T) {
+	t.Parallel()
+	for _, f := range []string{
+		"eso-sops-provider.vymarkov.github.io_clustergitrepositories.yaml",
+		"eso-sops-provider.vymarkov.github.io_gitrepositories.yaml",
+	} {
+		_, file, _, _ := runtime.Caller(0)
+		raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "config", "crd", "bases", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "self.url.startsWith('https://')") {
+			t.Errorf("%s: missing https:// validation rule", f)
+		}
+	}
+}
