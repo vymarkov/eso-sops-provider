@@ -221,7 +221,19 @@ func addressMatches(rule allowedAddressRule, addr address.Address) bool {
 	if rule.exactNS != "" {
 		return addr.Namespace == rule.exactNS && addr.Name == rule.exactName
 	}
+	// Prefix rules match against the full address string namespace/name via HasPrefix.
+	// Use a trailing slash (e.g. team/) to grant all secrets in namespace team; bare team
+	// matches team/<name> only (next rune after the prefix must be '/').
+	full := addr.String()
 	prefix := rule.prefixNS
-	ns := addr.Namespace
-	return ns == prefix || strings.HasPrefix(ns, prefix)
+	if !strings.HasPrefix(full, prefix) {
+		return false
+	}
+	if len(full) == len(prefix) {
+		return true
+	}
+	if strings.HasSuffix(prefix, "/") {
+		return true
+	}
+	return full[len(prefix)] == '/'
 }

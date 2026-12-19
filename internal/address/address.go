@@ -31,3 +31,8 @@ func Parse(s string) (namespace, name string, err error) {
 func FromParts(namespace, name string) Address {
 	return Address{Namespace: namespace, Name: name}
 }
+
+// String returns the canonical address form namespace/name.
+func (a Address) String() string {
+	return a.Namespace + "/" + a.Name
+}

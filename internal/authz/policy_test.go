@@ -150,12 +150,34 @@ func TestServiceAccountExactAndNamespaceWide(t *testing.T) {
 	}
 }
 
-func TestAddressPrefix(t *testing.T) {
+func TestAddressPrefixTeamSlashNotTeamEvil(t *testing.T) {
 	t.Parallel()
 
 	az, err := NewAuthorizer(esosopsv1alpha1.AccessPolicy{
 		Spec: esosopsv1alpha1.AccessPolicySpec{
-			Subjects:         []esosopsv1alpha1.AccessPolicySubject{{Namespace: "team"}},
+			Subjects:         []esosopsv1alpha1.AccessPolicySubject{{BearerClientID: "c"}},
+			AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Prefix: "team/"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewAuthorizer: %v", err)
+	}
+
+	p := authn.BearerClient{ID: "c"}
+	if !az.Allow(p, addr("team", "secret"), "cluster/r") {
+		t.Fatal("prefix team/ must allow team/secret")
+	}
+	if az.Allow(p, addr("team-evil", "secret"), "cluster/r") {
+		t.Fatal("prefix team/ must deny team-evil/secret")
+	}
+}
+
+func TestAddressPrefixBareTeamNotTeamEvil(t *testing.T) {
+	t.Parallel()
+
+	az, err := NewAuthorizer(esosopsv1alpha1.AccessPolicy{
+		Spec: esosopsv1alpha1.AccessPolicySpec{
+			Subjects:         []esosopsv1alpha1.AccessPolicySubject{{BearerClientID: "c"}},
 			AllowedAddresses: []esosopsv1alpha1.AllowedAddress{{Prefix: "team"}},
 		},
 	})
@@ -163,15 +185,15 @@ func TestAddressPrefix(t *testing.T) {
 		t.Fatalf("NewAuthorizer: %v", err)
 	}
 
-	p := authn.ServiceAccount{Namespace: "team", Name: "sa"}
-	if !az.Allow(p, addr("team", "x"), "cluster/r") {
-		t.Fatal("exact prefix ns")
+	p := authn.BearerClient{ID: "c"}
+	if !az.Allow(p, addr("team", "secret"), "cluster/r") {
+		t.Fatal("prefix team must allow team/secret")
 	}
-	if !az.Allow(p, addr("team-prod", "x"), "cluster/r") {
-		t.Fatal("extended prefix ns")
+	if az.Allow(p, addr("team-evil", "secret"), "cluster/r") {
+		t.Fatal("prefix team must deny team-evil/secret")
 	}
-	if az.Allow(p, addr("otherteam", "x"), "cluster/r") {
-		t.Fatal("non-matching ns")
+	if az.Allow(p, addr("team-prod", "x"), "cluster/r") {
+		t.Fatal("prefix team must not match team-prod via namespace bleed")
 	}
 }
 
