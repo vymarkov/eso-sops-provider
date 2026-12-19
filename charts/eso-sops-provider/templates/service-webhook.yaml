@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "eso-sops-provider.fullname" . }}-{{ .Values.webhookService.name }}
+  labels:
+    {{- include "eso-sops-provider.labels" . | nindent 4 }}
+    eso-sops-provider.vymarkov.github.io/component: git-webhook
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.webhookService.port }}
+      targetPort: webhook
+      protocol: TCP
+  selector:
+    {{- include "eso-sops-provider.selectorLabels" . | nindent 4 }}

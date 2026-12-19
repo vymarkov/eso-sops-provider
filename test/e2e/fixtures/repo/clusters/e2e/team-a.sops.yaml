@@ -1,0 +1,26 @@
+apiVersion: isindir.github.com/v1alpha3
+kind: SopsSecret
+metadata:
+    name: e2e-team-a
+    namespace: team-a
+spec:
+    secretTemplates:
+        - name: app-db
+          stringData:
+            password: ENC[AES256_GCM,data:R8PJ5adFugXv5hzbZg==,iv:UZt96PZE5gSXQbtpCEuRkUoGqFsGbWvZ4XJlAYycm90=,tag:KOHhkDwlKaZgBRrHLsKFVw==,type:str]
+            username: ENC[AES256_GCM,data:RJuHTTbxvpeLAg==,iv:A29/uAu2vz1weBnXbVXWISPln+n9bUVansBD+GGAzgk=,tag:A5CEJY37Xpnt1cn/ZIipuA==,type:str]
+sops:
+    age:
+        - recipient: age14f82k5swzhw2ceh7nzav7rn99g8vayasl4eaacxcfhk4zzr8k4hqe54jw5
+          enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB1b2dzVi9xYXNnQlZjN1pz
+            NmMvbk0vaTZ1bnRvS0VRTGZIajh3U09TalRvCmZXckRyTXpBL3RoSzNPSDZDU3Ri
+            eWdqbWdjaGgzMDlBdS81N1hwMWxnbWcKLS0tIHRnWSswV3c2NjNKL1NmWDR4c1h0
+            anFHZWtiZWtUYmlTMTJPS2xBS1ViRlkKKKY7ravPL8rvAkiat6ZMp4pyRSCN9uLk
+            pk9F436JBKbPv8yuhA8UZK15rJIO8CDOT5cAZbz96WeomavSmp3jsg==
+            -----END AGE ENCRYPTED FILE-----
+    lastmodified: "2026-12-19T01:04:32Z"
+    mac: ENC[AES256_GCM,data:mAj6syQpW2dZvWn7WSECQH4XpjUzGptOzg501Q4LCrqfKZ5eATxdDp94CtobJXEg6kC1WMSkNOb/IQEGs5vdoKXJaSzdRHr5l+kJ6jDbHaqeG51Mvjv599l8CCfZLH7SryECOGqgAbrde546k67gCYzlGeYRisXaZ5fF35hHC/8=,iv:MBUj374gXsnOuuTrPgSEIwKSYHI4newPBgyXgcZNNGg=,tag:pFteTNp1k5v62bWeCv6GTQ==,type:str]
+    encrypted_regex: ^(data|stringData)$
+    version: 3.11.0

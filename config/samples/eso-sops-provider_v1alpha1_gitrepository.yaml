@@ -1,0 +1,18 @@
+# Namespaced Git source: only SopsSecret templates in this namespace are served.
+# Store gitTokenSecretRef and ageKeySecretRef in the same namespace as this CR.
+---
+apiVersion: eso-sops-provider.vymarkov.github.io/v1alpha1
+kind: GitRepository
+metadata:
+  name: team-secrets
+  namespace: team-a
+spec:
+  url: https://github.com/example/team-a-secrets.git
+  branch: main
+  gitTokenSecretRef:
+    name: team-a-git-token
+    key: token
+  ageKeySecretRef:
+    name: team-a-age-key
+    key: keys.txt
+  pollInterval: 2m

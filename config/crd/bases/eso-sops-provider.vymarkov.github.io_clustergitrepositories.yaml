@@ -1,0 +1,193 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: clustergitrepositories.eso-sops-provider.vymarkov.github.io
+spec:
+  group: eso-sops-provider.vymarkov.github.io
+  names:
+    kind: ClusterGitRepository
+    listKind: ClusterGitRepositoryList
+    plural: clustergitrepositories
+    singular: clustergitrepository
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.ready
+      name: Ready
+      type: boolean
+    - jsonPath: .spec.url
+      name: URL
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ClusterGitRepository is a cluster-scoped Git source for SopsSecret
+          templates.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ClusterGitRepositorySpec defines the desired state of a cluster-scoped
+              Git repository source.
+            properties:
+              ageKeySecretRef:
+                description: AgeKeySecretRef references the age private key material
+                  used for SOPS decryption.
+                properties:
+                  key:
+                    description: Key within the Secret. When omitted, the implementation
+                      chooses a sensible default.
+                    type: string
+                  name:
+                    description: Name of the Secret.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              allowInsecureHTTP:
+                description: |-
+                  AllowInsecureHTTP permits an http:// url, which sends the Git token in clear text.
+                  For tests and trusted in-cluster Git servers only (default false).
+                type: boolean
+              allowOwnNamespace:
+                default: false
+                description: |-
+                  AllowOwnNamespace permits TokenReview clients to read secrets in their own namespace
+                  from this cluster repository without an AccessPolicy (default false).
+                type: boolean
+              branch:
+                description: Branch is the Git branch to track.
+                minLength: 1
+                type: string
+              gitTokenSecretRef:
+                description: GitTokenSecretRef references the HTTPS token for cloning
+                  the repository.
+                properties:
+                  key:
+                    description: Key within the Secret. When omitted, the implementation
+                      chooses a sensible default.
+                    type: string
+                  name:
+                    description: Name of the Secret.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              path:
+                description: Path optionally limits the repository walk to files under
+                  this path prefix.
+                type: string
+              pollInterval:
+                default: 1m
+                description: PollInterval controls how often the operator polls Git
+                  when webhooks are not used.
+                pattern: ^([0-9]+h)?([0-9]+m)?([0-9]+(\.[0-9]+)?s)?$
+                type: string
+                x-kubernetes-validations:
+                - message: pollInterval must be at least 10s
+                  rule: self == "" || duration(self) >= duration('10s')
+              removalGracePeriod:
+                description: RemovalGracePeriod is honored when RemovalPolicy is StopServingAfter.
+                type: string
+              removalPolicy:
+                default: StopServing
+                description: RemovalPolicy defines snapshot behavior when the repository
+                  is deleted or disabled.
+                enum:
+                - StopServing
+                - StopServingAfter
+                - Retain
+                type: string
+              url:
+                description: URL is the HTTPS Git remote URL (http:// only on a ClusterGitRepository
+                  with allowInsecureHTTP).
+                minLength: 1
+                type: string
+              webhook:
+                description: Webhook optionally configures push-triggered refresh
+                  for this repository.
+                properties:
+                  pathID:
+                    description: PathID is the HTTP path segment that identifies this
+                      repository on the webhook listener.
+                    minLength: 1
+                    type: string
+                  secretRef:
+                    description: SecretRef references the signing secret used to verify
+                      webhook payloads.
+                    properties:
+                      key:
+                        description: Key within the Secret. When omitted, the implementation
+                          chooses a sensible default.
+                        type: string
+                      name:
+                        description: Name of the Secret.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - pathID
+                - secretRef
+                type: object
+            required:
+            - ageKeySecretRef
+            - branch
+            - gitTokenSecretRef
+            - url
+            type: object
+            x-kubernetes-validations:
+            - message: 'url must start with https:// (http:// only with allowInsecureHTTP:
+                true)'
+              rule: self.url.startsWith('https://') || (has(self.allowInsecureHTTP)
+                && self.allowInsecureHTTP && self.url.startsWith('http://'))
+          status:
+            description: ClusterGitRepositoryStatus defines the observed state of
+              ClusterGitRepository.
+            properties:
+              conflictAddresses:
+                description: ConflictAddresses lists addresses claimed by more than
+                  one repository source.
+                items:
+                  type: string
+                type: array
+              lastSyncError:
+                description: LastSyncError holds the message from the most recent
+                  failed sync attempt.
+                type: string
+              lastSyncTime:
+                description: LastSyncTime is the timestamp of the last successful
+                  sync.
+                format: date-time
+                type: string
+              ready:
+                description: Ready is true after the first successful sync for this
+                  repository.
+                type: boolean
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

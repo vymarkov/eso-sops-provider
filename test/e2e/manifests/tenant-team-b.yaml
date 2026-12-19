@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-b
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eso-reader
+  namespace: team-b
+---
+# Long-lived SA token so ESO can send it as a bearer header (TokenReview on the provider side).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: eso-reader-token
+  labels:
+    external-secrets.io/type: webhook
+  namespace: team-b
+  annotations:
+    kubernetes.io/service-account.name: eso-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: sops-git
+  namespace: team-b
+spec:
+  provider:
+    webhook:
+      # remoteRef.key is "namespace/name". ESO may URL-escape it (%2F), so normalise, then split into two path segments.
+      url: 'http://eso-sops-provider-secrets.eso-sops-provider-system.svc:8443/v1/secrets/{{ $parts := splitList "/" (.remoteRef.key | replace "%2F" "/") }}{{ index $parts 0 }}/{{ index $parts 1 }}'
+      method: GET
+      headers:
+        Authorization: 'Bearer {{ print .auth.token }}'
+      secrets:
+        - name: auth
+          secretRef:
+            name: eso-reader-token
+            key: token
+      result:
+        jsonPath: "$.data"
+---
+# Own namespace: expected to materialize.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: own
+  namespace: team-b
+spec:
+  refreshInterval: 30s
+  secretStoreRef: {kind: SecretStore, name: sops-git}
+  target: {name: own-db}
+  dataFrom:
+    - extract: {key: team-b/app-db}
+---
+# Other tenant's address: expected to be denied (403), no Secret.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cross
+  namespace: team-b
+spec:
+  refreshInterval: 30s
+  secretStoreRef: {kind: SecretStore, name: sops-git}
+  target: {name: cross-db}
+  dataFrom:
+    - extract: {key: team-a/app-db}

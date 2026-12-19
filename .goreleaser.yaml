@@ -1,0 +1,103 @@
+version: 2
+
+project_name: eso-sops-provider
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+builds:
+  - id: manager
+    main: ./cmd/main.go
+    binary: manager
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+
+archives:
+  - id: default
+    ids:
+      - manager
+    formats:
+      - tar.gz
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - id: archive
+    artifacts: archive
+  - id: binary
+    artifacts: binary
+    ids:
+      - manager
+
+dockers_v2:
+  - id: manager
+    dockerfile: Dockerfile.goreleaser
+    ids:
+      - manager
+    images:
+      - ghcr.io/vymarkov/eso-sops-provider
+    tags:
+      - "{{ .Tag }}"
+      - "v{{ .Version }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: eso-sops-provider
+      org.opencontainers.image.description: ESO webhook provider for SOPS secrets from Git
+      org.opencontainers.image.source: https://github.com/vymarkov/eso-sops-provider
+      org.opencontainers.image.url: https://github.com/vymarkov/eso-sops-provider
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+signs:
+  - cmd: sh
+    certificate: "${artifact}.pem"
+    signature: "${artifact}.sig"
+    artifacts: checksum
+    args:
+      - -ec
+      - |
+        if [ -n "${GITHUB_ACTIONS:-}" ]; then
+          exec cosign sign-blob \
+            --output-certificate="${certificate}" \
+            --output-signature="${signature}" \
+            "${artifact}" \
+            --yes
+        fi
+        echo "skipping cosign outside GitHub Actions (snapshot/local dry-run)" >&2
+        : >"${certificate}"
+        : >"${signature}"
+
+docker_signs:
+  - cmd: sh
+    artifacts: manifests
+    args:
+      - -ec
+      - |
+        if [ -n "${GITHUB_ACTIONS:-}" ]; then
+          exec cosign sign "${artifact}@${digest}" --yes
+        fi
+        echo "skipping docker cosign outside GitHub Actions" >&2
+
+release:
+  github:
+    owner: vymarkov
+    name: eso-sops-provider
