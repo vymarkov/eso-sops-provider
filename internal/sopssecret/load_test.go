@@ -131,6 +131,40 @@ spec:
 	}
 }
 
+func TestLoadTreeDuplicateAddressReturnsError(t *testing.T) {
+	t.Parallel()
+
+	identity := mustGenerateAgeIdentity(t)
+	recipient := identity.Recipient().String()
+	ids := []age.Identity{identity}
+
+	mk := func(metaName, tmplName string) []byte {
+		plain := []byte(fmt.Sprintf(`apiVersion: isindir.github.com/v1alpha3
+kind: SopsSecret
+metadata:
+  name: %s
+  namespace: apps
+spec:
+  secretTemplates:
+    - name: %s
+      stringData:
+        k: v
+`, metaName, tmplName))
+		return encryptTestYAML(t, plain, ids, recipient)
+	}
+
+	tree, err := LoadTree(map[string][]byte{
+		"a.yaml": mk("cr-a", "shared"),
+		"b.yaml": mk("cr-b", "shared"),
+	}, ids, nil)
+	if !errors.Is(err, ErrDuplicateAddress) {
+		t.Fatalf("LoadTree = %v, want ErrDuplicateAddress", err)
+	}
+	if len(tree) != 0 {
+		t.Fatalf("LoadTree map = %#v, want empty on duplicate", tree)
+	}
+}
+
 func TestLoadTreeNamespaceFilter(t *testing.T) {
 	t.Parallel()
 

@@ -28,6 +28,9 @@ const (
 // ErrUnsupportedResource is returned when YAML is not a SopsSecret v1alpha3.
 var ErrUnsupportedResource = errors.New("unsupported apiVersion or kind")
 
+// ErrDuplicateAddress is returned when LoadTree indexes the same namespace/name twice.
+var ErrDuplicateAddress = errors.New("duplicate secret template address")
+
 // Template is one decrypted secret template from a SopsSecret CR.
 type Template struct {
 	Namespace string
@@ -97,6 +100,14 @@ func LoadTree(
 				continue
 			}
 			addr := address.FromParts(tmpl.Namespace, tmpl.Name)
+			if _, exists := out[addr]; exists {
+				return map[address.Address]map[string][]byte{}, fmt.Errorf(
+					"%w: %s/%s",
+					ErrDuplicateAddress,
+					addr.Namespace,
+					addr.Name,
+				)
+			}
 			out[addr] = tmpl.Data
 		}
 	}
