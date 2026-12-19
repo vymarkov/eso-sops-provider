@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: e2e-git
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git-server
+  namespace: e2e-git
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: git-server}
+  template:
+    metadata:
+      labels: {app: git-server}
+    spec:
+      containers:
+        - name: git
+          image: eso-sops-e2e-gitserver:e2e
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /cgi-bin/git.cgi/repo.git/info/refs?service=git-upload-pack
+              port: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git-server
+  namespace: e2e-git
+spec:
+  selector: {app: git-server}
+  ports:
+    - port: 80
+      targetPort: 8080

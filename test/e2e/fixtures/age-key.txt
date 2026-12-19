@@ -1,0 +1,4 @@
+# WARNING: TEST-ONLY age private key for e2e fixtures. Never use for real secrets.
+# created: 2026-12-19T01:04:32Z
+# public key: age14f82k5swzhw2ceh7nzav7rn99g8vayasl4eaacxcfhk4zzr8k4hqe54jw5
+AGE-SECRET-KEY-1DLQPM4Y7DUKR6PR9382EZ6W8K295NKETFDKAU60272PNJC2NMERQGWAZNJ

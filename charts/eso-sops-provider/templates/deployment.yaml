@@ -85,12 +85,17 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            # Git clones use os.TempDir(); root filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
             {{- if not .Values.httpPlain }}
             - name: secrets-api-tls
               mountPath: /etc/secrets-api/tls
               readOnly: true
             {{- end }}
       volumes:
+        - name: tmp
+          emptyDir: {}
         {{- if not .Values.httpPlain }}
         - name: secrets-api-tls
           secret:

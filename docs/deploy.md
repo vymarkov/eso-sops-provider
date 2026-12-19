@@ -68,25 +68,32 @@ Use the cluster-internal secrets Service DNS name and TLS (or HTTP only when `ht
 
 ```yaml
 apiVersion: external-secrets.io/v1
-kind: ClusterSecretStore
+kind: SecretStore            # or ClusterSecretStore
 metadata:
   name: eso-sops-git
+  namespace: team-a
 spec:
   provider:
     webhook:
-      url: https://eso-sops-provider-secrets.eso-sops-provider-system.svc:8443/v1/secrets/{{ .remoteRef.namespace }}/{{ .remoteRef.key }}
+      # remoteRef.key is "namespace/name". ESO may URL-escape it (%2F), so normalise,
+      # then split it into the two path segments the API expects.
+      url: 'http://eso-sops-provider-secrets.eso-sops-provider-system.svc:8443/v1/secrets/{{ $parts := splitList "/" (.remoteRef.key | replace "%2F" "/") }}{{ index $parts 0 }}/{{ index $parts 1 }}'
+      method: GET
+      headers:
+        Authorization: 'Bearer {{ print .auth.token }}'
+      secrets:
+        - name: auth
+          secretRef:
+            name: eso-reader-token   # must carry label external-secrets.io/type: webhook
+            key: token
       result:
         jsonPath: "$.data"
-      headers:
-        Authorization:
-          secretRef:
-            name: eso-sops-token
-            key: token
-            namespace: external-secrets
 ```
 
-Adjust the URL template to match your ESO version’s webhook provider docs. `remoteRef.key` on
-`ExternalSecret` must be `namespace/templateName` (the SopsSecret template name).
+Use `https://...` (and a CA ESO trusts) unless `httpPlain` is set. `remoteRef.key` on the
+`ExternalSecret` is the full `namespace/templateName` (the SopsSecret template name). Use it with
+`dataFrom: [{extract: {key: team-a/app-db}}]` to get every key of the template. This exact
+configuration is exercised by `test/e2e/` (see `test/e2e/manifests/tenant-team-a.yaml`).
 
 Put a Kubernetes ServiceAccount token (for TokenReview) or configured bearer value in the
 referenced `Secret` header — ESO does not inject ServiceAccount tokens automatically.

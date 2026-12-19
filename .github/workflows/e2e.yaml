@@ -1,0 +1,38 @@
+name: E2E
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: ESO ${{ matrix.eso }} / k3s ${{ matrix.k3s }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # external-secrets Helm chart versions (chart == app version).
+        eso: ["2.14.0", "2.15.0", "3.0.0"]
+        # rancher/k3s image tags (Kubernetes 1.32 / 1.33 / 1.34).
+        k3s: ["v1.32.13-k3s1", "v1.33.13-k3s1", "v1.34.13-k3s1"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install k3d
+        run: curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=v5.9.0 bash
+
+      # kubectl and helm are preinstalled on ubuntu-latest runners.
+      - name: e2e
+        env:
+          ESO_VERSION: ${{ matrix.eso }}
+          K3S_IMAGE: ${{ matrix.k3s }}
+        run: make test-e2e
